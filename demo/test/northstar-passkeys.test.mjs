@@ -57,6 +57,7 @@ test('an existing account gets passkeys, keeps its session and notes, and each p
  const s=await site(t),c=await s.client(),first=authenticator(),second=authenticator('Ed25519');
  const account=(await c.action('password-login',{email:'existing@example.test',password:'demo'})).account;assert.equal(account.passkeys,0);await c.action('notes-save',{notes:'Mine'});
  assert.equal((await c.ask('login')).status,409,'signed in already');
+ assert.equal((await c.ask('register',{createAccount:true})).status,409,'a new account is not made while signed in, nor the passkey added here');
  assert.equal((await c.register(first)).data.account.passkeys,1);const added=await c.register(second);assert.equal(added.data.account.passkeys,2);assert.equal(added.data.account.id,account.id);
  const again=await c.ask('register');assert.deepEqual(again.data.options.excludeCredentials.map(k=>k.id).sort(),[first.id,second.id].sort());
  assert.equal((await c.verify(again,first.register(again.data.options))).data.error,'PASSKEY_ALREADY_REGISTERED');

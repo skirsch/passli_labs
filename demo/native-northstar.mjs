@@ -129,7 +129,7 @@ export function createNativeNorthstar({db,origin,config,version,now=Date.now}){
    if(path!=='/api/northstar/action'){
     // One ceremony at a time: an open request in Passli is finished or cancelled first.
     if(w.pending)fail();const session=a?id+'.'+w.session.id:null;
-    if(path==='/api/northstar/passkey/options'){if(a&&body.operation!=='register')fail();json(res,200,await passkeys.options(body,id,a?.id||null,session));return true;}
+    if(path==='/api/northstar/passkey/options'){if(a&&(body.operation!=='register'||body.createAccount))fail();json(res,200,await passkeys.options(body,id,a?.id||null,session));return true;}
     const done=await passkeys.verify(body,id,a?.id||null,session);w=read('ns_browsers',id);
     if(!done.added){if(w.pending)fail();w.session={id:random(),accountID:done.accountID,method:'passkey'};w.setup=null;write('ns_browsers',id,w);}
     json(res,200,state(w));return true;
