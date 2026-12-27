@@ -42,4 +42,4 @@ CSRF, isolated Direct callbacks, request consumption and cryptographic tampering
   from the repo root. Keep configured origin and listening port identical; this
   walkthrough preview displays QR/consent but cannot approve real identities.
 
-Runtime synchronization: `node demo/scripts/sync-native-runtime.mjs <reviewed-passli-worktree>` updates the public verifier modules and SHA-256 manifest; review the diff and run all demo tests.
+Runtime synchronization: `node demo/scripts/sync-native-runtime.mjs <reviewed-passli-worktree>` updates the public verifier modules and SHA-256 manifest; review the diff and run all demo tests. Module names after the worktree (for example `rp-passkeys rp-passkey-ceremony`) limit it to those and what they import.

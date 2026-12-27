@@ -7,8 +7,21 @@ cutover; local accounts, notes and password access remain.
 
 # Native Northstar account integration
 
-Version: 5
-Date: 2026-11-20
+Version: 6
+Date: 2026-12-27
+
+## Passkeys (demo 0.1.50)
+
+Passkeys are the way to sign in, from Passli or anywhere else. A visitor creates an
+account with one, signs in with it, and adds more under Login & security, also to an
+account made with the demo password or linked to Passli. `ns_passkeys` keeps them;
+they are deleted with their account after 30 minutes. A passkey is added only if the
+browser still has the session that asked for it. The code is RP1's, copied from
+Passli: `rp-passkeys.mjs` and `rp-passkey-ceremony.mjs`. To update only those two:
+`node demo/scripts/sync-native-runtime.mjs <reviewed-passli-worktree> rp-passkeys rp-passkey-ceremony`.
+
+Everything below about Continue with Passli is the older way. It is retired, stays for
+accounts already linked, and does not work in browsers paired with Passli recently.
 
 Northstar's real account page uses `passli:identity-operations:v1`: a stable
 128-bit site subject and three registered keys (user, cloud and independent). One

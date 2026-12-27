@@ -56,6 +56,11 @@ retain the `/walkthrough` prefix and use a separate HttpOnly cookie. Set
 
 ## Try the journeys
 
+Start with a passkey: Create an account with a passkey, sign out, then Sign in with a
+passkey. In an account made with the demo password, use Add a passkey. The journeys
+below use the older Continue with Passli, which is retired and does not work in
+browsers paired with Passli recently.
+
 1. **Link an existing account:** Continue with Passli → complete real Passli
    authentication → Link to my existing account → sign in to the fictional
    Northstar account → enter any email address with password `demo`, confirm the named target and complete → fresh Passli approval.

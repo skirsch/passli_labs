@@ -595,3 +595,9 @@ link/login/unlink. Next: rollout and public acceptance; phone testing remains.
 - What we did: packaged tested Delete All Connections extension216 from frozen Passli276391e3ec5288034c1696a3bf854d0939550fcb. Existing managed native build/npm ci/build:extension and deterministic package-extension.py used; snapshot provenance bound to runner SHA.
 - Outputs/results: downloads/extension/passli-extension-0.1.216.zip, checksum2561c1df24b22fa02e82e6f39ff702fe48ab0cb545725664378f2bdd106fd210, release metadata and install guide. Build completed and slot cleaned; ZIP manifest216/button/vendor files verified. Owner two behavioral tests passed; full suite81pass/two reproduced baseline failures, no source suite repeated.
 - Next steps: publish and verify public GitHub ZIP/hash. Browser load/reload and Delete All Connections acceptance separate; no API/web/iOS rollout.
+
+### 2026-12-27 - Demo050 passkeys at Northstar
+- What we did: added passkey sign-up, sign-in and Add a passkey with RP1's code from Passli; marked Continue with Passli as the older way. New dependency: @simplewebauthn/server 14.0.3, as at RP1.
+- Command / executable: `cd demo && npm ci && npm test`.
+- Results: all tests pass with made-up passkeys. The other vendored modules are unchanged on purpose.
+- Next steps: release demo 0.1.50.
