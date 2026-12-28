@@ -37,9 +37,9 @@ async function fixture(t,{timeKeys=async()=>[passli.spki],addressHeader='x-real-
  function screen(kind,at='203.0.113.7'){let cookie='',csrf='';const ask=async(path,body,headers={})=>{const result=await read(await fetch(base+'/api/scan/'+path+(path.includes('?')?'&':'?')+'demo='+kind,{method:body===undefined?'GET':'POST',headers:{Cookie:cookie,'X-Real-IP':typeof at==='function'?at():at,...(body===undefined?{}:{Origin:origin,'Content-Type':'application/json','X-Demo-CSRF':csrf}),...headers},...(body===undefined?{}:{body:JSON.stringify(body)})}));cookie=result.headers.get('set-cookie')?.split(';')[0]??cookie;csrf=result.data?.csrf??csrf;return result;};
   return {ask,state:async()=>(await ask('state')).data,cookie:()=>cookie};}
  const ticketOf=state=>new URL(state.qr,origin).searchParams.get('ticket');
- const phone=claim=>({ask:async(ticket,action='',body={})=>read(await fetch(base+'/.well-known/passli-request/'+ticket+(action?'/'+action:''),{method:'POST',body:JSON.stringify({claim,...body})}))});
+ const phone=(claim,at='203.0.113.7')=>({ask:async(ticket,action='',body={})=>read(await fetch(base+'/.well-known/passli-request/'+ticket+(action?'/'+action:''),{method:'POST',headers:{'X-Real-IP':at},body:JSON.stringify({claim,...body})}))});
  const login=async(path,body,{from=origin,at='203.0.113.7',held=''}={})=>read(await fetch(base+'/api/scan/login/'+path,{method:'POST',headers:{Origin:from,Cookie:held,'X-Real-IP':at,'Content-Type':'application/json'},body:JSON.stringify(body)}));
- return {server,base,screen,phone,login,ticketOf,advance:ms=>{clock+=ms;},newPhone:()=>phone(b64(randomBytes(32)))};
+ return {server,base,screen,phone,login,ticketOf,advance:ms=>{clock+=ms;},newPhone:at=>phone(b64(randomBytes(32)),at)};
 }
 
 test('the QR code holds only the address and a ticket, and is for its own screen',async t=>{
@@ -161,4 +161,16 @@ test('rows of the older TV demo still end by themselves',async t=>{
  const {DatabaseSync}=await import('node:sqlite'),{mkdtempSync,rmSync}=await import('node:fs'),{tmpdir}=await import('node:os'),{join}=await import('node:path'),folder=mkdtempSync(join(tmpdir(),'demo-tv-')),file=join(folder,'demo.sqlite');
  let db=new DatabaseSync(file);db.exec('CREATE TABLE demo_tvs (key TEXT PRIMARY KEY, device TEXT, data TEXT NOT NULL)');for(const [key,expires] of [['old',1],['new',Date.now()+1e9]])db.prepare('INSERT INTO demo_tvs VALUES (?,?,?)').run(key,key,JSON.stringify({expires}));db.close();
  const server=createDemo({database:file});server.listen(0);await once(server,'listening');await new Promise(resolve=>server.close(resolve));db=new DatabaseSync(file);assert.deepEqual(db.prepare('SELECT key FROM demo_tvs').all().map(({key})=>key),['new']);db.close();rmSync(folder,{recursive:true,force:true});
+});
+
+test('a phone logs the TV in without the login page; from another network only the TV’s number does it',async t=>{
+ const f=await fixture(t),mine=passkey(),far='198.51.100.9',tv=f.screen('tv');await passkeyLogin(f,tv,mine,'register');assert.equal((await tv.state()).state,'done');
+ const inApp=async at=>{await tv.ask('restart',{});const phone=f.newPhone(at),ticket=f.ticketOf(await tv.state()),{text}=await phone.ask(ticket),page=new URL(JSON.parse(text).asks[0].url).hash.slice(1),asked=(await phone.ask(ticket,'passkey')).data,{response,id}=mine.get({challenge:asked.challenge});const {clientDataJSON,authenticatorData,signature,userHandle}=response;return {phone,ticket,page,asked,credential:{id,clientDataJSON,authenticatorData,signature,userHandle}};};
+ const near=await inApp();assert.deepEqual([near.asked.rp_id,near.asked.same_network],['demo.passli.app',true]);
+ assert.equal((await f.newPhone().ask(near.ticket,'passkey')).status,409,'another phone');assert.equal((await near.phone.ask(near.ticket,'login',{credential:{...near.credential,signature:'AAAA'}})).status,400);assert.equal((await near.phone.ask(near.ticket,'login',{credential:near.credential})).status,400,'a challenge is for one try');
+ const again=await inApp();assert.deepEqual((await again.phone.ask(again.ticket,'login',{credential:again.credential})).data,{done:true});assert.equal((await tv.state()).state,'done');
+ const away=await inApp(far);assert.equal(away.asked.same_network,false);const got=await away.phone.ask(away.ticket,'login',{credential:away.credential});assert.match(got.data.number,/^[0-9]{4}$/);
+ const state=await tv.state();assert.equal(state.state,'number');assert.ok(!JSON.stringify(state).includes(got.data.number),'the screen does not show it');assert.ok(!(await f.login('state',{login:away.page})).text.includes(got.data.number),'nor does the page of the same request');
+ assert.ok(!(await away.phone.ask(away.ticket)).text.includes(got.data.number),'opening it again does not give it');assert.equal((await away.phone.ask(away.ticket,'login',{credential:away.credential})).status,409);assert.equal((await f.login('options',{login:away.page,operation:'login'})).status,409);
+ assert.equal((await tv.ask('number',{number:got.data.number})).data.state,'done');
 });

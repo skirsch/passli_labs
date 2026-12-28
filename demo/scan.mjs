@@ -118,7 +118,11 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
    // The login page opens with a secret, not with the ticket on the screen. Whoever opened the
    // code has it, and that may be somebody who then sends the page on to another person.
    const login={secret:id(),screen,ends:now()+5*minute,network:code().network,challenges:0,number:null,account:null,done:false};screen.login=login;logins.set(login.secret,login);
-   return {...both,company:'Ploverbox TV',purpose:'Log in to Ploverbox TV',about:'On the TV named '+screen.desk,notice:'This is a demo. Your account is deleted after 30 minutes.',asks:[{kind:'login',url:'https://'+host+'/tv/login/#'+login.secret}]};
+   return {...both,company:'Ploverbox TV',purpose:'Log in to Ploverbox TV',about:'On the TV named '+screen.desk,notice:'This is a demo. Your account is deleted after 30 minutes.',asks:[{kind:'login',url:'https://'+host+'/tv/login/#'+login.secret}],
+    // A phone that can log in inside Passli does it here, without the page. `caller` is its network.
+    async onPasskey(caller){usable(login);const {requestId,options}=await challenge(login,{operation:'login'});login.request=requestId;return {challenge:options.challenge,rp_id:options.rpId,same_network:isNear(login,caller)};},
+    // The number goes only to the phone that used the passkey, in this one reply.
+    async onLogin({credential,caller}){usable(login);const requestId=login.request;login.request=null;await check(login,{requestId,response:credential},caller);return login.done?undefined:{number:login.number};}};
   }
   return {...both,company:'Quillmere Hotel',purpose:'Check in',about:'Reservation QM-2041, two nights',notice:'This is a demo. Everything is deleted within 30 minutes. No card is billed. The card number is never stored, only its last 4 digits.',
    asks:[...hotelItems,{kind:'card',required:true,for:'your stay and extras',limit:{amount:'600.00',currency:'USD'},until:new Date(now()+14*86400000).toISOString().slice(0,10),processor:{name:processor.name,key:processor.publicKey}},
@@ -153,27 +157,35 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
   },
  }});
  function loggedIn(login){const {screen}=login;login.done=true;login.number=null;screen.open?.end();screen.open=null;screen.login=null;screen.result={firstName:'',ends:Math.min(now()+keep,accounts.get(login.account)?.ends??0)};publish(screen);}
+ const isNear=(login,network)=>!!network&&network===login.network&&network===login.screen.network;
+ function usable(login){
+  if(logins.get(login.secret)!==login||login.ends<=now())stop(410,'This login ended. Scan the QR code on the TV again.');
+  if(login.done||login.number||login.wrong)stop(409,'This passkey was used already. Look at the TV.');
+ }
+ async function challenge(login,options){if(++login.challenges>maxChallenges)stop(429,'Too many tries. Scan the QR code on the TV again.');return passkeys.options(options,login.secret,null);}
+ // Checks the passkey. On the TV's own network nothing more is asked. From anywhere else, the person
+ // must have the TV in hand: somebody who only sent them a picture of its QR code can't type the number.
+ async function check(login,answer,network){
+  let done;try{done=await passkeys.verify(answer,login.secret,null);}
+  catch(error){if(error.plain)throw error;stop(400,error.code==='PASSKEY_NOT_REGISTERED'?'No Ploverbox account has this passkey. Accounts of this demo last 30 minutes. Create a new one.':'The passkey could not be checked. Try again.');}
+  usable(login);login.account=done.account;
+  if(isNear(login,network))loggedIn(login);else{login.number=String(randomInt(0,10000)).padStart(4,'0');publish(login.screen);}
+ }
  async function loginCall(req,res,path,body){
   if(!token(body.login))stop(400,'This link is not complete. Scan the QR code on the TV again.');
-  const login=logins.get(body.login),current=()=>logins.get(body.login)===login&&login?.ends>now();if(!current())stop(410,'This login ended. Scan the QR code on the TV again.');
-  const {screen}=login,network=networkOf(req,addressHeader),near=!!network&&network===login.network&&network===screen.network;
+  const login=logins.get(body.login);if(!login||login.ends<=now())stop(410,'This login ended. Scan the QR code on the TV again.');
+  const {screen}=login,network=networkOf(req,addressHeader),near=isNear(login,network);
   // The number is only for the browser that used the passkey. The secret alone must not get it:
   // an attacker who opened the code of their own screen has the secret too.
   const held=cookieOf(req,holderName),mine=!!login.holder&&token(held)&&same(held,login.holder);
   const answer=(own=mine)=>({desk:screen.desk,done:login.done,near,...(login.wrong?{wrong:true}:login.number?own?{number:login.number}:{used:true}:network&&login.network&&network!==login.network?{far:true}:{})});
   if(path==='/api/scan/login/state')return answer();
-  if(login.done||login.number||login.wrong)stop(409,'This passkey was used already. Look at the TV.');
-  if(path==='/api/scan/login/options'){if(++login.challenges>maxChallenges)stop(429,'Too many tries. Scan the QR code on the TV again.');return passkeys.options(body.operation==='register'?{operation:'register',createAccount:true}:{operation:body.operation},body.login,null);}
+  usable(login);
+  if(path==='/api/scan/login/options')return challenge(login,body.operation==='register'?{operation:'register',createAccount:true}:{operation:body.operation});
   if(path!=='/api/scan/login/verify')stop(404,'Not found.');
-  let done;try{done=await passkeys.verify({requestId:body.requestId,response:body.response},body.login,null);}
-  catch(error){if(error.plain)throw error;stop(400,error.code==='PASSKEY_NOT_REGISTERED'?'No Ploverbox account has this passkey. Accounts of this demo last 30 minutes. Create a new one.':'The passkey could not be checked. Try again.');}
-  if(!current())stop(410,'This login ended. Scan the QR code on the TV again.');if(login.done||login.number||login.wrong)stop(409,'This passkey was used already. Look at the TV.');
-  login.account=done.account;
-  // On the TV's own network nothing more is asked. From anywhere else, the person must have the
-  // TV in hand: somebody who only sent them a picture of its QR code can't type the number.
-  if(network&&network===login.network&&network===screen.network)loggedIn(login);
-  else{
-   login.number=String(randomInt(0,10000)).padStart(4,'0');login.holder=id();publish(screen);
+  await check(login,{requestId:body.requestId,response:body.response},network);
+  if(login.number){
+   login.holder=id();
    res.setHeader('Set-Cookie',holderName+'='+login.holder+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=600'+(secure?'; Secure':''));
   }
   return answer(true);
@@ -192,7 +204,7 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
    const send=(status,text)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(text);return true;},json=(status,value)=>send(status,JSON.stringify(value));
    try{
     sweep();
-    if(phone){if(req.method!=='POST')return json(405,{error:'Method not allowed.'});const {status,body}=await desk.phone(path,await readBody(req,65536));return send(status,body);}
+    if(phone){if(req.method!=='POST')return json(405,{error:'Method not allowed.'});const {status,body}=await desk.phone(path,await readBody(req,65536),networkOf(req,addressHeader));return send(status,body);}
     const url=new URL(req.url,origin),ownPage=()=>{if(req.method!=='POST')stop(405,'Method not allowed.');if(req.headers.origin!==origin)stop(403,'Open this page again.');};
     if(path.startsWith('/api/scan/login/')){ownPage();return json(200,await loginCall(req,res,path,await readBody(req,32768)));}
     const kind=url.searchParams.get('demo')==='tv'?'tv':'hotel';

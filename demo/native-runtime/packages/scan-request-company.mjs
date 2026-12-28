@@ -66,13 +66,19 @@ export function checkScanSignature({requestText,origin,signature:file,timeKeys})
 }
 /**
  * All of a company's side but its own decisions. `start(want)` gives the QR code's link and the
- * ticket; `phone(path, body)` answers the phone's calls to /.well-known/passli-request/...
+ * ticket; `phone(path, body, caller)` answers the phone's calls to /.well-known/passli-request/...
  *
- * want: {company, desk, purpose, about?, notice?, asks, onOpen?, onAnswer?, onEnd?}, or a
+ * want: {company, desk, purpose, about?, notice?, asks, onOpen?, onAnswer?, onPasskey?, onLogin?, onEnd?}, or a
  * function that gives it when a phone opens the code. onAnswer gets {answers, signature} after
  * the signature was checked. The phone hears "done" only when it has finished; when it throws, the
  * phone may answer again, and an error with `plain: true` has a message for the user. onEnd is
- * called only for a request without an answer. All three may be async. Everything is in memory.
+ * called only for a request without an answer. All may be async. Everything is in memory.
+ *
+ * With onPasskey and onLogin, a request that only asks for a login works inside the app, without
+ * the login page. onPasskey(caller) gives the site's own WebAuthn challenge: {challenge, rp_id,
+ * allow?, same_network?}. onLogin({credential, caller}) gets the browser's AuthenticationResponseJSON,
+ * checks it like any login, and gives nothing, or {number} for the user to type on the screen.
+ * `caller` is what the server passes to `phone`, such as the network that the phone is on.
  */
 export function createScanDesk({host,timeKeys,now=Date.now,showFor=75000,answerIn=300000,maxTickets=5000}){
  const tickets=new Map(),reply=(status,body={})=>({status,body:typeof body==='string'?body:JSON.stringify(body)});
@@ -91,8 +97,10 @@ export function createScanDesk({host,timeKeys,now=Date.now,showFor=75000,answerI
   const ticket={id:randomBytes(12).toString('base64url'),make:want,ends:now()+showFor};tickets.set(ticket.id,ticket);
   return {ticket:ticket.id,link:'https://passli.app/s#'+host+'/'+ticket.id,expires:ticket.ends,end:()=>{tickets.delete(ticket.id);ticket.privateKey=null;}};
  }
- async function phone(path,body){
-  sweep();const match=/^\/\.well-known\/passli-request\/([A-Za-z0-9_-]{16})(?:\/(answer|decline))?$/.exec(path),ticket=match&&tickets.get(match[1]),action=match?.[2];
+ const loginOnly=ticket=>JSON.parse(ticket.text).asks.every(({kind})=>kind==='login');
+ const failed=(error,message)=>{if(error?.plain)return reply(400,{error:error.message});console.error('Scan request:',error?.message);return reply(503,{error:message});};
+ async function phone(path,body,caller){
+  sweep();const match=/^\/\.well-known\/passli-request\/([A-Za-z0-9_-]{16})(?:\/(answer|decline|passkey|login))?$/.exec(path),ticket=match&&tickets.get(match[1]),action=match?.[2];
   if(!ticket)return reply(410,{error:'This QR code ended.'});
   if(typeof body?.claim!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(body.claim))return reply(400,{error:'This request has an unknown form.'});
   if(ticket.claim&&!same(ticket.claim,body.claim))return reply(409,{error:'Another phone opened this QR code.'});
@@ -104,8 +112,19 @@ export function createScanDesk({host,timeKeys,now=Date.now,showFor=75000,answerI
    return reply(200,ticket.text);
   }
   if(!ticket.text)return reply(410,{error:'This QR code ended.'});
-  if(action==='decline'){if(ticket.answered||ticket.busy)return reply(409,{error:'This request was answered.'});end(ticket,'declined');return reply(200);}
-  if(!JSON.parse(ticket.text).asks.some(({kind})=>kind!=='login'))return reply(400,{error:'This request is answered on the login page.'});
+  if(action==='decline'){if(ticket.answered||ticket.used||ticket.busy)return reply(409,{error:'This request was answered.'});end(ticket,'declined');return reply(200);}
+  if(action==='passkey'||action==='login'){
+   if(!loginOnly(ticket)||typeof ticket.want.onPasskey!=='function'||typeof ticket.want.onLogin!=='function')return reply(404,{error:'Log in on the login page.'});
+   if(ticket.used||ticket.busy)return reply(409,{error:'This request was answered.'});
+   if(action==='passkey')try{return reply(200,await ticket.want.onPasskey(caller));}catch(error){return failed(error,'The login could not start. Try again.');}
+   const {id,...response}=body.credential??{},text=(value,max)=>typeof value==='string'&&value.length<=max&&/^[A-Za-z0-9_-]+$/.test(value);
+   if(!text(id,1366)||Object.keys(response).sort().join()!=='authenticatorData,clientDataJSON,signature,userHandle'||!Object.values(response).every(value=>text(value,4096)))return reply(400,{error:'This passkey answer could not be read.'});
+   ticket.busy=true;
+   try{const number=(await ticket.want.onLogin({credential:{id,rawId:id,type:'public-key',clientExtensionResults:{},response},caller}))?.number;ticket.used=true;return reply(200,number===undefined?{done:true}:{number});}
+   catch(error){return failed(error,'The login could not be checked now. Try again.');}
+   finally{ticket.busy=false;}
+  }
+  if(loginOnly(ticket))return reply(400,{error:'This request is answered on the login page.'});
   // The same answer once more, because the phone did not hear that it arrived.
   const received=scanRequestHash(JSON.stringify([body.request_hash,body.sealed])),repeated=()=>ticket.answered===received?reply(200):reply(409,{error:'This request was answered.'});
   if(ticket.answered)return repeated();
