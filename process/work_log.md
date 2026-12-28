@@ -77,7 +77,7 @@
   dependencies listed in `docs/integration_status.md` before live onboarding.
 
 
-## 2026-10-24 — Demo 0.1.4: fixed account lifetime and arbitrary-email linking
+## 2026-10-24 ï¿½ Demo 0.1.4: fixed account lifetime and arbitrary-email linking
 
 - What we did: replaced the fixed-account selector with an editable email field
   and public password `demo`; kept real Passli proof and explicit named linking.
@@ -601,3 +601,9 @@ link/login/unlink. Next: rollout and public acceptance; phone testing remains.
 - Command / executable: `cd demo && npm ci && npm test`.
 - Results: all tests pass with made-up passkeys. The other vendored modules are unchanged on purpose.
 - Next steps: release demo 0.1.50.
+
+### 2026-12-27 - Hotel check-in and TV login by one scan
+- What we did: added Quillmere Hotel (share and sign) and rebuilt the TV login as Ploverbox TV with its own passkey, both on Passli's scan request. Sign in with Passli is gone from the TV demo, with its remembered TVs.
+- Command / executable: `cd demo && npm ci && npm test`.
+- Results: all tests pass with made-up data and software passkeys. `scan-request-company.mjs` is the only new vendored module.
+- Next steps: release demo 0.1.51 after Passli's servers, website and phone update.

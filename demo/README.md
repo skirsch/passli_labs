@@ -255,13 +255,13 @@ Checkout-specific provider authority never creates a merchant identity link.
 
 Demo022 is deployed with the single Link/Unlink action; see `docs/releases/demo022_single_link_button.md`. The full checkout candidate is Demo023, paired with API609/app753, and remains subject to exact production approval. Record and source checkpoints do not imply deployment.
 
-## Four-demo home (0.1.26)
+## Demo home (0.1.26)
 
-The origin root is a four-card selector. Northstar is at `/northstar/`, the
-Netflix-inspired TV login is `/tv/`, Schwab mutual authentication is `/schwab/`,
+The origin root selects a demo. Hotel check-in is at `/hotel/`, TV login at `/tv/`,
+Northstar at `/northstar/`, Schwab mutual authentication is `/schwab/`,
 and Wells Fargo-inspired Bank Wire is `/wire/`. Each has Passli Demo Home navigation.
 
-TV uses real Direct login, without streaming-service connectivity. The Schwab
+The Schwab
 operator first connects the customer identity, then reads a random two-digit code
 from the agent screen. The customer enters it on the Passli approval webpage
 before the existing phone approval ceremony. The exact code is identity-signed.
@@ -276,12 +276,9 @@ Passli subject is the verified identity. Codes mitigate accidental approvals but
 can be relayed by a scammer. Declines record only local demo concerns.
 
 Wire defaults to $1,000 to OpenAI with fictional routing/account numbers. The
-server requests 3 · Mobile app below $1,000, 4 · Face ID for $1,000 through
-$5,000 inclusive, and 5 · Face ID+ above $5,000. The displayed Approval level
-updates immediately when the amount changes in either direction. Face ID+ adds
-an authorized Security PIN, Security Token or Trusted User after Face ID; Passli
-policy may require stronger approval. Internal request/proof values remain 3, 4
-and 5, with the server computing the requirement from the exact amount. No money
+server requests Level 1 below $1,000 and Level 3 from $1,000. The displayed level
+updates immediately when the amount changes in either direction. Passli policy may
+require more. The server computes the level from the exact amount. No money
 moves. `suite.mjs` owns cookie-isolated state and server-derived requests;
 `signature.mjs` independently verifies both signatures and exact request fields.
 After approval, `/wire/` shows a separate result page with the original amount,
@@ -301,55 +298,41 @@ state. The suite selects its callback only when the saved pending state matches
 the current browser cookie; unrelated Northstar callbacks pass through normally.
 The previous `suite.` prefix violated the provider request contract and made
 Connect fail before authentication. Regression tests now use the real Direct
-adapter and cover TV, Schwab and wire, PKCE preservation, other-browser denial
+adapter and cover Schwab and wire, PKCE preservation, other-browser denial
 and callback replay. This is a demo-service-only update; API651/Code815 suffice.
 
-## TV QR login and remembered devices (0.1.28)
+## Hotel check-in and TV login by QR code (0.1.51)
 
-The TV Sign in button always creates a fresh three-minute QR request; the TV
-browser's Passli login cannot sign it in. Scan with the phone's system camera.
-The phone page shows the TV name/address and opens the registered Direct flow
-at minimum LoA4 for explicit first-time approval. The TV receives completion by
-SSE. No Passli application is installed on the TV and the phone does not poll.
+`/hotel/` (Quillmere Hotel) and `/tv/` (Ploverbox TV) use one kind of request: the screen
+shows a QR code, the phone's camera opens it in Passli, and the request lists what is asked
+for. The format is in skirsch/passli, `docs/specs/identity/scan_request.md`.
 
-Each browser profile gets a stable public TV address and a separate private
-HttpOnly device cookie. The address is not an IP address or a login secret.
-On first approval, the unchecked Remember this TV choice can grant 30 days of
-scan-triggered sign-in for that TV and the verified identity on that phone browser.
-Future scans still obtain a fresh Passli identity proof; higher account/site
-policy may require approval. Identity changes, expiry and revoked trust cannot
-reuse the previous consent. Sign out keeps the address/trust; Reset Demo
-revokes all remembered phones and pending requests for that TV. The
-phone can also forget its own trust. Clearing TV cookies creates a new identity.
-This is a browser bearer-credential model, not a hardware-attested TV key.
+- `scan.mjs` has both demos. `createScanDesk` in
+  `native-runtime/packages/scan-request-company.mjs` does the ticket, the encryption and the
+  check of the signature, as it would for any website. It reads Passli's public time-stamp
+  keys from `https://api.passli.app/api/official-key`.
+- **Hotel:** information, a card, an ID and a signature. The kiosk learns only the status, first
+  name and room. The head office is shown beside it, marked as a demo view.
+- **Simulated:** the card processor with its token (it bills nothing and refuses more than the
+  limit), and the ID with its issuer.
+- **TV:** a login with the site's own passkey at `/tv/login/`. On the TV's own network that is
+  all. From elsewhere the phone shows a four-digit number to type on the TV, with one try. Only the browser
+  that used the passkey gets the number.
+- `DEMO_ADDRESS_HEADER` names the header in which the web server in front gives the visitor's
+  address, for example `X-Real-IP`. Set it only if that server always overwrites the header.
+  Without it, the TV always asks for the number.
+  Before setting it, open the demo from two networks and check that they differ, and that a
+  header sent by a visitor is overwritten. Behind a CDN the header must carry the visitor's
+  address, not the CDN's: otherwise strangers count as one network.
+- Everything is only in memory and deleted after 30 minutes at most. A card number is never
+  stored, only its last 4 digits. A license number is never sent.
+- On a local address a phone can't answer. `test/scan.test.mjs` plays the phone.
 
-`tv.mjs` owns SQLite TV/phone/request records, policy-bound callbacks, atomic
-completion and SSE. `public/tv.js` and `public/tv-phone.js` render the two devices.
-`qr.mjs` uses the committed licensed `vendor/qr-encoder.mjs`; production needs no
-package installation. `npm run build:qr` regenerates that module and licenses
-from the pinned development dependencies. Include vendor/ in release archives.
-`test/tv.test.mjs` covers first/remembered logins, identity isolation, consent,
-expiry, revocation races, restart persistence, SSE/shutdown and independently
-decodes the generated QR.
+The older TV login with Sign in with Passli and remembered TVs is gone. The rows in its
+tables (`demo_tvs`, `demo_tv_phones`, `demo_tv_requests`) still end at their own time.
 
-This is a demo-only rollout using the existing API651/Code815 Direct support.
-It does not add a native Passli QR parser: use the system camera and HTTPS phone
-page with existing Passli approval/app handoff. Physical-phone acceptance and
-production publication remain unverified until rollout and human testing.
+## Schwab and Bank Wire: approval levels (0.1.51)
 
-### Reset Demo (0.1.29)
-
-Reset Demo sits directly below the TV Passli sign-in button and remains available
-while waiting or signed in. It clears the current TV session, cancels its pending
-QR/phone approval and advances its trust generation, invalidating all remembered
-phone approvals for that TV. The stable TV address stays the same. The next scan
-requires explicit LoA4 phone approval; selecting Remember this TV again restores
-scan-and-done for later logins when Passli policy permits. The existing forget
-endpoint remains compatible. Other demo accounts/devices are untouched.
-
-### Netflix signed-in header (0.1.30)
-
-Log out appears in the upper-right page header only while the TV is signed in.
-It uses the existing TV logout action and preserves remembered consent and the
-TV address. Reset Demo remains the separate control that clears remembered
-approvals. The old in-card Sign out of TV button is removed.
+Passli has Levels 1 to 3 and refuses anything higher. Both demos asked for the older 4 and 5,
+so an approval could not finish. Schwab now asks for Level 3, a wire below $1,000 for Level 1
+and any other wire for Level 3. Both still start with the older Sign in with Passli.

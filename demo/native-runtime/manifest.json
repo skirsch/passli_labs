@@ -15,6 +15,7 @@
     "packages/identity-protocol/rp-verifier.node.mjs": "dc891f4f5e4c230bcd5272833990a6b20f9542372189fc91885ef1b3e5f893b9",
     "packages/identity-protocol/schema.mjs": "6f0dd8e41f8c957a5c1d741507dd7ad862a366eab6e5dbcd1801868f88d06662",
     "packages/identity-protocol/signer-policy.mjs": "6e32fda72e1ecb628d77f6ab2e97f542aacb46040c16da9dd6455a1eda7870e4",
+    "packages/scan-request-company.mjs": "a2dd38fb341318936bebb5fefa1816e0d8cee2c53554d69ca470ed7ad6796bf4",
     "scripts/fedcm/native-rp-configuration.mjs": "b82c26d9f5e62dd4691a4eeacd7c4cd5ef134d944489c14b9c64bea235351fa8",
     "scripts/fedcm/native-rp-http.mjs": "1235bbcec23bc02c828c7ceda625dac472a2e83a8516a88e53e9b906744520b9",
     "scripts/fedcm/native-rp-ledger.mjs": "fcc667f737dea00810aa7bdf9d5110960e925e9b85d322f7e2439140fd2e4b82",

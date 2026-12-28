@@ -10,7 +10,7 @@ import {canonical} from '../unlink.mjs';
 import {generateKeyPairSync,createHash,sign} from 'node:crypto';
 
 test('wire policy uses exact cent boundaries and rejects invalid amounts',()=>{
- for(const [amount,loa]of [['0.01',3],['999.99',3],['1000',4],['5000.00',4],['5000.01',5]])assert.equal(wireDetails(amount).requiredLoA,loa);
+ for(const [amount,loa]of [['0.01',1],['999.99',1],['1000',3],['5000.01',3]])assert.equal(wireDetails(amount).requiredLoA,loa);
  for(const amount of ['0','-1','1e3','NaN','Infinity','1000.001','1,000',1000])assert.throws(()=>wireDetails(amount));
  assert.equal(wireDetails().json.amount,'1000.00');assert.match(wireDetails().text,/OpenAI.*000000000.*000123456789/);
 });
@@ -42,7 +42,7 @@ test('suite pages, isolated login, CSRF, signed code request and one-use results
  const origin='https://demo.passli.app';let completeCalls=0;
  const provider={begin:createPassli({origin}).begin,complete:async()=>{completeCalls++;return {association:{subject:'site-identity'}};},status:async()=> 'active',createDemoApproval:async(_,details)=>{created=details;return {...details,requestId:'request-'+ ++count,approvalUrl:'https://passli.app/?signatureRequest=request-'+count,expiresAt:Math.floor(clock/1000)+600};},demoApprovalResult:async proof=>({fields:{...proof,requiredLoA:proof.requiredLoA,achievedLoA:proof.requiredLoA}})};
  const server=createDemo({mode:'real',origin,provider,now:()=>clock});server.listen(0,'127.0.0.1');await once(server,'listening');t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));const base='http://127.0.0.1:'+server.address().port;
- const home=await(await fetch(base+'/')).text();for(const path of ['northstar','tv','schwab','wire']){assert.match(home,new RegExp('href="/'+path+'/"'));assert.match(await(await fetch(base+'/'+path+'/')).text(),/Passli Demo Home/);}
+ const home=await(await fetch(base+'/')).text();for(const path of ['northstar','hotel','tv','schwab','wire']){assert.match(home,new RegExp('href="/'+path+'/"'));assert.match(await(await fetch(base+'/'+path+'/')).text(),/Passli Demo Home/);}
  let response=await fetch(base+'/api/demo-suite/state'),cookie=response.headers.get('set-cookie').split(';')[0],state=await response.json();
  const post=async(action,extra={},headers={})=>{const response=await fetch(base+'/api/demo-suite/'+action,{method:'POST',headers:{Cookie:cookie,Origin:origin,'Content-Type':'application/json','X-Demo-CSRF':state.csrf,...headers},body:JSON.stringify({demo:'schwab',...extra})});return {response,body:await response.json()};};
  assert.equal((await post('start')).response.status,400);assert.equal((await post('login',{}, {'X-Demo-CSRF':'wrong'})).response.status,403);
@@ -50,10 +50,10 @@ test('suite pages, isolated login, CSRF, signed code request and one-use results
  await fetch(base+'/auth/passli/callback?state=unrelated&code=code',{headers:{Cookie:cookie},redirect:'manual'});assert.equal(completeCalls,0);
  response=await fetch(base+'/auth/passli/callback?state='+loginState+'&code=code',{headers:{Cookie:cookie},redirect:'manual'});assert.equal(response.headers.get('location'),'/schwab/');assert.equal(completeCalls,1);
  await fetch(base+'/auth/passli/callback?state='+loginState+'&code=code',{headers:{Cookie:cookie},redirect:'manual'});assert.equal(completeCalls,1);
- const started=await post('start');assert.match(started.body.code,/^\d{2}$/);assert.equal(created.requiredLoA,4);assert.equal(created.verificationCode,started.body.code);
+ const started=await post('start');assert.match(started.body.code,/^\d{2}$/);assert.equal(created.requiredLoA,3);assert.equal(created.verificationCode,started.body.code);
  assert.equal((await post('start')).response.status,400);assert.equal((await post('result',{demo:'wire',requestId:'request-1'})).response.status,400);
  const completed=await post('result',{requestId:'request-1'});assert.equal(completed.body.verified,true);assert.equal((await post('result',{requestId:'request-1'})).response.status,400);
- assert.equal((await post('start',{demo:'wire',amount:'5000.01',requiredLoA:1})).response.status,200);assert.equal(created.requiredLoA,5);assert.equal(created.json.amount,'5000.01');
+ assert.equal((await post('start',{demo:'wire',amount:'5000.01',requiredLoA:1})).response.status,200);assert.equal(created.requiredLoA,3);assert.equal(created.json.amount,'5000.01');
  clock+=1800001;assert.equal((await post('result',{demo:'wire',requestId:'request-2'})).response.status,403);
 });
 

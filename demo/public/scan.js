@@ -1,0 +1,46 @@
+const root=document.querySelector('#screen'),office=document.querySelector('#office'),kind=root.dataset.demo;
+const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let state,timer,error='',busy=false;
+const hotel=kind==='hotel',time=value=>new Date(value).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+const api=path=>'/api/scan/'+path+'?demo='+kind;
+function qr(alt){return `<div class="tv-qr"><img src="${escape(state.qr)}" width="300" height="300" alt="${alt}"></div><p class="quiet">Scan it with your phone’s camera. It opens in Passli. The code changes every minute.</p>${state.mode==='real'?'':'<p class="quiet">Local preview: a phone cannot answer this code.</p>'}`;}
+function render(){
+ clearTimeout(timer);
+ const again=label=>`<button class="secondary" data-action="restart">${label}</button>`;
+ if(state.state==='done')root.innerHTML=hotel?`<h1>Checked in, room ${escape(state.room)}</h1><p>Welcome, ${escape(state.firstName)}. Take your key below.</p>${again('Start again and delete my information')}`
+  :`<h1>What will you watch?</h1><p>${escape(state.desk)} is logged in.</p><div class="preview-shelf"><div class="poster">NORTH OF HERE</div><div class="poster">THE LAST ORBIT</div><div class="poster">DEEP WATER</div></div>${again('Log out')}`;
+ else if(state.state==='number')root.innerHTML=`<h1>Enter the number on your phone</h1><p>Your phone is not on this TV’s network, so the TV asks once.</p><form id="number" class="tv-name"><input inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" aria-label="Number on your phone" required autofocus><button type="submit">Log in</button></form>${again('Start again')}`;
+ else if(state.state==='opened')root.innerHTML=`<h1>Look at your phone</h1><p>${hotel?'Your phone has the request. Approve it there.':'Your phone has the request. Log in there.'}</p><p class="quiet">Not your phone? Start again.</p>${again('Start again')}`;
+ else root.innerHTML=hotel?`<h1>Scan to check in</h1><dl class="stay"><div><dt>Reservation</dt><dd>QM-2041</dd></div><div><dt>Stay</dt><dd>Friday to Sunday, two nights</dd></div><div><dt>Screen</dt><dd>${escape(state.desk)}</dd></div></dl>${qr('QR code to check in with Passli')}`
+  :`<h1>Scan to log in</h1>${qr('QR code to log in with Passli')}<label for="tv-name">TV name</label><div class="tv-name"><input id="tv-name" maxlength="40" value="${escape(state.desk)}"><button class="secondary" data-action="restart">Rename</button></div>`;
+ if(state.message&&state.state==='waiting')root.insertAdjacentHTML('beforeend',`<p role="status">${escape(state.message)}</p>`);
+ if(error)root.insertAdjacentHTML('beforeend',`<p role="alert" class="error">${escape(error)}</p>`);
+ for(const button of root.querySelectorAll('button'))button.disabled=busy;
+ if(state.turnsIn!==undefined)timer=setTimeout(()=>{if(document.visibilityState==='visible')void refresh();},state.turnsIn+200);
+}
+const rows=list=>`<dl class="stay">${list.map(([label,value])=>`<div><dt>${escape(label)}</dt><dd>${escape(value)}</dd></div>`).join('')}</dl>`;
+const cardPart=(card,problem)=>`<h3>Card to bill</h3>${rows([['Card',card.brand+' ending '+card.last4],['Token',card.token],['Limit',card.limit.amount+' '+card.limit.currency+', until '+card.until],...card.billed.map(bill=>['Billed',bill.amount+' '+card.limit.currency+', '+bill.for])])}<p class="quiet">The hotel gets this token, not the card number. The token and the card processor are simulated: no card is billed.</p><p class="bill"><button type="button" data-bill="stay" ${card.billed.some(bill=>bill.for!=='Extras')?'disabled':''}>Bill the stay, $423.36</button><button type="button" data-bill="extras">Bill $250 for extras</button></p>${problem?`<p role="alert" class="problem">${escape(problem)}</p>`:''}`;
+const idPart=id=>id.signed?`<h3>Government ID</h3>${rows([['Name',id.facts.name],['Over 21',id.facts.over_21?'Yes':'No'],['Valid until',id.facts.valid_until]])}<p class="checked">Signed by ${escape(id.issuer)}, checked.</p><p class="quiet">The ID and the state are made up. Only these facts were asked for.</p>`:`<h3>Government ID</h3>${rows([['License, as typed',id.typed]])}<p class="quiet">Not signed by an issuer. Nobody has confirmed it.</p>`;
+async function renderOffice(problem=''){
+ if(!office)return;
+ if(state.state!=='done'){office.textContent=state.state==='opened'?'Waiting for the phone.':'Nothing received yet.';return;}
+ const response=await fetch(api('office')),got=await response.json();if(!response.ok||!got.received)return;
+ office.innerHTML=`<dl class="stay">${got.received.map(({label,value})=>`<div><dt>${escape(label)}</dt><dd>${escape(value)}</dd></div>`).join('')}</dl><p class="quiet">As the guest typed it in Passli. Nobody has confirmed it.</p>${cardPart(got.card,problem)}${idPart(got.id)}<h3>${escape(got.terms.title)}</h3><p class="checked">Checked: a person signed exactly this text, at Level ${escape(got.terms.level)}, at ${escape(time(got.terms.signedAt))}.</p><details><summary>Signed text</summary><p class="terms">${escape(got.terms.text)}</p><p class="quiet">Key of the signature: ${escape(got.terms.key)}</p></details><p class="quiet">Will be deleted at ${escape(time(got.deletedAt))}.</p>`;
+}
+async function show(next){const before=state;state=next;render();if(before?.state!==next.state)await renderOffice();if(before&&before.csrf!==next.csrf)listen();}
+async function refresh(){try{const response=await fetch(api('state')),body=await response.json();if(!response.ok)throw Error(body.error);error='';await show(body);}catch(caught){error=caught.message;if(state)render();else root.textContent=error;timer=setTimeout(refresh,5000);}}
+async function post(path,body){
+ if(busy)return;busy=true;error='';render();
+ try{const response=await fetch(api(path),{method:'POST',headers:{'Content-Type':'application/json','X-Demo-CSRF':state.csrf},body:JSON.stringify(body)}),answer=await response.json();if(!response.ok)throw Error(answer.error);busy=false;await show(answer);}catch(caught){error=caught.message;}finally{busy=false;render();}
+}
+root.addEventListener('click',event=>{if(!event.target.closest('[data-action]'))return;const name=document.querySelector('#tv-name')?.value;void post('restart',name?{name}:{});});
+root.addEventListener('submit',event=>{event.preventDefault();void post('number',{number:event.target.querySelector('input').value});});
+// The head office bills the token. The demo's card processor says yes or no; no card is billed.
+office?.addEventListener('click',async event=>{
+ const what=event.target.closest('[data-bill]')?.dataset.bill;if(!what)return;event.target.disabled=true;
+ const response=await fetch(api('bill'),{method:'POST',headers:{'Content-Type':'application/json','X-Demo-CSRF':state.csrf},body:JSON.stringify({what})}),answer=await response.json();await renderOffice(response.ok?'':answer.error);
+});
+let events;function listen(){events?.close();events=new EventSource(api('events'));events.onmessage=event=>{error='';void show(JSON.parse(event.data));};}
+await refresh();listen();
+window.addEventListener('pagehide',()=>events.close());window.addEventListener('pageshow',event=>{if(event.persisted)listen();});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void refresh();});

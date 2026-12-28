@@ -10,12 +10,12 @@ import {freshWorld,expire,publicState,act,random,authorizedAccount} from './mode
 import {version} from './version.mjs';
 import {createPassli} from './passli.mjs';
 import {createSuite} from './suite.mjs';
-import {createTv} from './tv.mjs';
+import {createScan} from './scan.mjs';
 import {validatePiiRelease,validateDelivery,publicRelease} from './pii.mjs';
 
 const bodyCheckoutAction=text=>{try{return /^(checkout-|cart|purchase)/.test(JSON.parse(text).action)}catch{return false}};
 const here=dirname(fileURLToPath(import.meta.url));
-export function createDemo({origin='http://127.0.0.1:18766',database=':memory:',now=Date.now,mode='walkthrough',provider,publicPrefix='',cleanupInterval=15000,nativeIdentity=null}={}) {
+export function createDemo({origin='http://127.0.0.1:18766',database=':memory:',now=Date.now,mode='walkthrough',provider,publicPrefix='',cleanupInterval=15000,nativeIdentity=null,timeKeys,addressHeader=process.env.DEMO_ADDRESS_HEADER?.toLowerCase()||null}={}) {
   if (!['real','walkthrough'].includes(mode)) throw Error('Unknown demo mode.');
   const passli=mode==='real'?(provider || createPassli({origin})):null;
   const secure=new URL(origin).protocol === 'https:',cookieName=(secure?'__Host-':'')+(mode==='real'?'northstar-demo':'northstar-walkthrough');
@@ -46,15 +46,17 @@ export function createDemo({origin='http://127.0.0.1:18766',database=':memory:',
       const state=JSON.stringify(world);if(state!==row.state)save.run(row.id,state,now());
     }
     db.prepare('DELETE FROM bindings WHERE visitor IN (SELECT id FROM visitors WHERE updated < ?)').run(now()-86400000);
-    removeOld.run(now()-86400000);
+    removeOld.run(now()-86400000);for(const old of oldTables)old.run(now());
   };
+  // The TV demo before 0.1.51 kept rows that end by themselves: they still do.
+  const oldTables=db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('demo_tvs','demo_tv_phones','demo_tv_requests')").all().map(({name})=>db.prepare(`DELETE FROM ${name} WHERE json_extract(data,'$.expires') <= ?`));
   sweep();const cleanup=setInterval(sweep,cleanupInterval);cleanup.unref();
   const view=world=>({...publicState(world),cart:cartView(world),...(mode==='real'?{mode:'real',modeLabel:'Real Passli authentication · Fictional Northstar accounts'}:{})});
   const files=new Map([['/northstar/', ['index.html','text/html; charset=utf-8']],['/privacy',['privacy.html','text/html; charset=utf-8']],['/terms',['terms.html','text/html; charset=utf-8']],['/native-northstar.js',['native-northstar.js','text/javascript; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/passli-mark.svg',['passli-mark.svg','image/svg+xml']]].map(([url,[file,type]])=>[url,{body:readFileSync(resolve(here,'public',file)),type}]));
-  for(const [path,file,type] of [['/','selector.html','text/html; charset=utf-8'],['/tv/','tv.html','text/html; charset=utf-8'],['/schwab/','minisite.html','text/html; charset=utf-8'],['/wire/','minisite.html','text/html; charset=utf-8'],['/suite.js','suite.js','text/javascript; charset=utf-8'],['/approval-labels.js','approval-labels.js','text/javascript; charset=utf-8'],['/suite.css','suite.css','text/css; charset=utf-8'],['/tv/phone/','tv-phone.html','text/html; charset=utf-8'],['/tv.js','tv.js','text/javascript; charset=utf-8'],['/tv-phone.js','tv-phone.js','text/javascript; charset=utf-8']])files.set(path,{body:readFileSync(resolve(here,'public',file)),type});
+  for(const [path,file,type] of [['/','selector.html','text/html; charset=utf-8'],['/tv/','tv.html','text/html; charset=utf-8'],['/schwab/','minisite.html','text/html; charset=utf-8'],['/wire/','minisite.html','text/html; charset=utf-8'],['/suite.js','suite.js','text/javascript; charset=utf-8'],['/approval-labels.js','approval-labels.js','text/javascript; charset=utf-8'],['/suite.css','suite.css','text/css; charset=utf-8'],['/hotel/','hotel.html','text/html; charset=utf-8'],['/tv/login/','tv-login.html','text/html; charset=utf-8'],['/scan.js','scan.js','text/javascript; charset=utf-8'],['/tv-login.js','tv-login.js','text/javascript; charset=utf-8']])files.set(path,{body:readFileSync(resolve(here,'public',file)),type});
   const native=nativeIdentity?createNativeNorthstar({db,origin,config:nativeIdentity,version,now}):null;
   const suite=createSuite({db,passli,mode,origin,now});
-  const tv=createTv({db,passli,mode,origin,now});
+  const scan=createScan({mode,origin,now,addressHeader,...(timeKeys?{timeKeys}:{})});
   for(const file of files.values())if(file.type.startsWith('text/html'))file.body=Buffer.from(file.body.toString().replaceAll('{{DEMO_VERSION}}',version));
   if(publicPrefix)files.get('/').body=files.get('/northstar/').body;
   let swept=0;const rates=new Map(),checkoutJobs=new Set();
@@ -67,8 +69,8 @@ export function createDemo({origin='http://127.0.0.1:18766',database=':memory:',
     // Let them complete before Northstar rejects obsolete legacy callbacks.
     if(await suite(req,res,path))return;
     if(native&&await native.handle(req,res,path))return;
-    if(await tv.handle(req,res,path))return;
-    if(['/northstar','/tv','/schwab','/wire'].includes(path)){res.writeHead(303,{Location:path+'/'});res.end();return;}
+    if(await scan.handle(req,res,path))return;
+    if(['/northstar','/hotel','/tv','/tv/login','/schwab','/wire'].includes(path)){res.writeHead(303,{Location:path+'/'});res.end();return;}
     if(mode==='real'&&path==='/api/checkout-release'){
       let visitorId,ownsCheckoutJob=false;
       try{
@@ -323,7 +325,7 @@ export function createDemo({origin='http://127.0.0.1:18766',database=':memory:',
       persist();return json(error.status || 400,{state:view(world),message:error instanceof SyntaxError?'Invalid JSON.':error.message});
     }
   });
-  const close=server.close.bind(server);server.close=callback=>{tv.close();return close(callback);};
+  const close=server.close.bind(server);server.close=callback=>{scan.close();return close(callback);};
   server.once('close',()=>{clearInterval(cleanup);native?.close();db.close();});return server;
 }
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {

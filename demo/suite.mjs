@@ -4,7 +4,7 @@ export function wireDetails(value='1000.00'){
  if(typeof value!=='string'||!/^\d{1,8}(\.\d{1,2})?$/.test(value))throw Error('Enter a positive USD amount with at most two decimal places.');
  const [whole,fraction='']=value.split('.'),cents=Number(whole)*100+Number(fraction.padEnd(2,'0'));
  if(cents<=0)throw Error('Enter an amount greater than zero.');
- const amount=(cents/100).toFixed(2),requiredLoA=cents<100000?3:cents<=500000?4:5;
+ const amount=(cents/100).toFixed(2),requiredLoA=cents<100000?1:3;
  return {text:`Wells Fargo wire demonstration. Approve USD ${amount} to OpenAI. Routing number: 000000000. Account number: 000123456789. These are fictional bank details. No money will move.`,json:{amount,currency:'USD'},requiredLoA};
 }
 export function createSuite({db,passli,mode,origin,now=Date.now}){
@@ -65,7 +65,7 @@ export function createSuite({db,passli,mode,origin,now=Date.now}){
    if(action==='start'){
     if(state.proof)throw Error('Finish or cancel your pending demo first.');
     state.demo=body.demo;state.receipt=null;state.wireResult=null;
-    const details=body.demo==='wire'?wireDetails(body.amount):{text:'Schwab mutual authentication demonstration. Customer: Steve Kirsch. Verify my identity for this call only. This does not authorize a wire, payment or account change.',requiredLoA:4,verificationCode:String(randomInt(0,100)).padStart(2,'0')};
+    const details=body.demo==='wire'?wireDetails(body.amount):{text:'Schwab mutual authentication demonstration. Customer: Steve Kirsch. Verify my identity for this call only. This does not authorize a wire, payment or account change.',requiredLoA:3,verificationCode:String(randomInt(0,100)).padStart(2,'0')};
     state.proof=await passli.createDemoApproval(state.association,details);persist();return json(200,body.demo==='schwab'?{code:state.proof.verificationCode,approvalUrl:state.proof.approvalUrl+'&signatureReturn=demo'}:{redirect:state.proof.approvalUrl+'&signatureReturn=demo'});
    }
    if(action==='cancel'){if(body.demo==='wire'&&state.demo==='wire'&&state.proof){wireAttempt=state.proof;wireOutcome('cancelled','Wire approval cancelled.');}state.proof=null;state.message='Demo request cancelled.';persist();return json(200,{cancelled:true});}
