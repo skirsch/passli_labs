@@ -3,7 +3,7 @@ const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&
 let state,timer,error='',busy=false;
 const hotel=kind==='hotel',time=value=>new Date(value).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
 const api=path=>'/api/scan/'+path+'?demo='+kind;
-function qr(alt){return `<div class="tv-qr"><img src="${escape(state.qr)}" width="300" height="300" alt="${alt}"></div><p class="quiet">Scan it with your phone’s camera. It opens in Passli. The code changes every minute.</p>${state.mode==='real'?'':'<p class="quiet">Local preview: a phone cannot answer this code.</p>'}`;}
+function qr(alt){return `<div class="tv-qr"><img src="${escape(state.qr)}" width="300" height="300" alt="${alt}"></div><p class="quiet">Scan it with your phone’s camera. It opens in the Passli app. The code changes every minute.</p><p class="quiet">${state.kind==='hotel'?'No Passli on your phone? Check in at the desk.':'This demo needs the Passli app on your phone.'}</p>${state.mode==='real'?'':'<p class="quiet">Local preview: a phone cannot answer this code.</p>'}`;}
 function render(){
  clearTimeout(timer);
  const again=label=>`<button class="secondary" data-action="restart">${label}</button>`;

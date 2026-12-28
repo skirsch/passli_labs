@@ -313,6 +313,8 @@ for. The format is in skirsch/passli, `docs/specs/identity/scan_request.md`.
   keys from `https://api.passli.app/api/official-key`.
 - **Hotel:** information, a card, an ID and a signature. The kiosk learns only the status, first
   name and room. The head office is shown beside it, marked as a demo view.
+- The QR code has the form `passli:s/...`, which opens the app on every phone that has it. The web
+  link `https://passli.app/s#...` can take its place when iPhones know that it belongs to Passli.
 - **Simulated:** the card processor with its token (it bills nothing and refuses more than the
   limit), and the ID with its issuer.
 - **TV:** a login with the site's own passkey at `/tv/login/`. On the TV's own network that is

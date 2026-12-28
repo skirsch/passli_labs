@@ -75,6 +75,11 @@ export function networkOf(req,header=null){
  return all.slice(0,4).map(part=>parseInt(part,16).toString(16)).join(':')+'::/64';
 }
 
+// The same request in the form that opens the app on every phone that has it, like a pairing
+// code. iPhones learn only after days that https://passli.app/s belongs to Passli; from then on
+// the web link is better, because a phone without Passli gets a page that explains it.
+const appLink=link=>link.replace('https://passli.app/s#','passli:s/');
+
 export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeKeys({now}),addressHeader=null}){
  // A local preview has no address that a phone can open. Its QR code names the public one.
  const secure=origin.startsWith('https:'),host=secure?new URL(origin).host:'demo.passli.app',cookieName=(secure?'__Host-':'')+'passli-demo-screen';
@@ -193,7 +198,7 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
     const kind=url.searchParams.get('demo')==='tv'?'tv':'hotel';
     if(req.method==='GET'&&path==='/api/scan/qr'){
      const value=cookie(req),own=token(value)?['hotel','tv'].map(name=>screens.get(digest(value).toString('hex')+name)):[],code=own.flatMap(screen=>[screen?.shown,screen?.before]).find(each=>each&&each.ticket===url.searchParams.get('ticket'));
-     if(!code)stop(404,'This QR code ended.');res.writeHead(200,{'Content-Type':'image/svg+xml'});res.end(qrSvg(code.link,'L'));return true;
+     if(!code)stop(404,'This QR code ended.');res.writeHead(200,{'Content-Type':'image/svg+xml'});res.end(qrSvg(appLink(code.link),'M'));return true;
     }
     const screen=screenFor(req,res,kind);
     if(req.method==='GET'){

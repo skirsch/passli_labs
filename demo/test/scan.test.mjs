@@ -44,9 +44,9 @@ async function fixture(t,{timeKeys=async()=>[passli.spki],addressHeader='x-real-
 
 test('the QR code holds only the address and a ticket, and is for its own screen',async t=>{
  const f=await fixture(t),kiosk=f.screen('hotel'),state=await kiosk.state(),ticket=f.ticketOf(state);
- const image=await kiosk.ask('qr?ticket='+ticket);assert.equal(image.headers.get('content-type'),'image/svg+xml');assert.equal(image.text,qrSvg('https://passli.app/s#demo.passli.app/'+ticket,'L'));assert.match(image.text,/viewBox="0 0 37 37"/,'29 squares and the margin, however much is asked for');
+ const image=await kiosk.ask('qr?ticket='+ticket);assert.equal(image.headers.get('content-type'),'image/svg+xml');assert.equal(image.text,qrSvg('passli:s/demo.passli.app/'+ticket,'M'));assert.match(image.text,/viewBox="0 0 37 37"/,'29 squares and the margin, however much is asked for');
  const other=f.screen('hotel');await other.state();assert.equal((await other.ask('qr?ticket='+ticket)).status,404);
- const link='https://passli.app/s#demo.passli.app/'+ticket,size=Number(image.text.match(/viewBox="0 0 (\d+)/)[1]),scale=6,side=size*scale,pixels=new Uint8ClampedArray(side*side*4).fill(255);
+ const link='passli:s/demo.passli.app/'+ticket,size=Number(image.text.match(/viewBox="0 0 (\d+)/)[1]),scale=6,side=size*scale,pixels=new Uint8ClampedArray(side*side*4).fill(255);
  for(const [,x,y,width] of image.text.matchAll(/M(\d+) (\d+)h(\d+)/g))for(let row=0;row<scale;row++)for(let column=0;column<width*scale;column++){const at=((Number(y)*scale+row)*side+Number(x)*scale+column)*4;pixels[at]=pixels[at+1]=pixels[at+2]=0;}
  assert.equal(jsQR(pixels,side,side).data,link);
 });
