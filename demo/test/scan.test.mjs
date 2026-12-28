@@ -174,3 +174,9 @@ test('a phone logs the TV in without the login page; from another network only t
  assert.ok(!(await away.phone.ask(away.ticket)).text.includes(got.data.number),'opening it again does not give it');assert.equal((await away.phone.ask(away.ticket,'login',{credential:away.credential})).status,409);assert.equal((await f.login('options',{login:away.page,operation:'login'})).status,409);
  assert.equal((await tv.ask('number',{number:got.data.number})).data.state,'done');
 });
+test('a number that nobody types ends with its login, and a passkey of a deleted account leaves the TV free to try again',async t=>{
+ const f=await fixture(t),mine=passkey(),tv=f.screen('tv');await passkeyLogin(f,tv,mine,'register');
+ const start=async(at,key=mine)=>{await tv.ask('restart',{});const phone=f.newPhone(at),ticket=f.ticketOf(await tv.state());await phone.ask(ticket);const {challenge}=(await phone.ask(ticket,'passkey')).data,{id,response:{clientDataJSON,authenticatorData,signature,userHandle}}=key.get({challenge});return {phone,ticket,reply:await phone.ask(ticket,'login',{credential:{id,clientDataJSON,authenticatorData,signature,userHandle:userHandle??'AAAA'}})};};
+ assert.ok((await start('198.51.100.9')).reply.data.number);assert.equal((await tv.state()).state,'number');f.advance(5*minute+1);const after=await tv.state();assert.equal(after.state,'waiting');assert.match(after.message,/without an answer/);
+ const unknown=await start(undefined,passkey());assert.equal(unknown.reply.status,400);assert.equal((await unknown.phone.ask(unknown.ticket,'passkey')).status,200,'another passkey');assert.equal((await unknown.phone.ask(unknown.ticket,'decline')).status,200);assert.equal((await tv.state()).state,'waiting');
+});

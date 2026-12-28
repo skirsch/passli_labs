@@ -84,7 +84,7 @@ export function createScanDesk({host,timeKeys,now=Date.now,showFor=75000,answerI
  const tickets=new Map(),reply=(status,body={})=>({status,body:typeof body==='string'?body:JSON.stringify(body)});
  // One site's error must not stop another person's call.
  const quietly=async work=>{try{await work();}catch(error){console.error('Scan request:',error?.message);}};
- const end=(ticket,why)=>{if(tickets.get(ticket.id)!==ticket)return;tickets.delete(ticket.id);ticket.privateKey=null;if(!ticket.answered)quietly(()=>ticket.want?.onEnd?.(why));};
+ const end=(ticket,why)=>{if(tickets.get(ticket.id)!==ticket)return;tickets.delete(ticket.id);ticket.privateKey=null;if(!ticket.answered&&!ticket.used)quietly(()=>ticket.want?.onEnd?.(why));};
  const same=(a,b)=>timingSafeEqual(sha256(a),sha256(b)),sweep=()=>{for(const ticket of tickets.values())if(ticket.ends<=now()&&!ticket.busy)end(ticket,'expired');};
  async function opened(ticket){
   const {company,desk,purpose,about,notice,asks,...more}=await(typeof ticket.make==='function'?ticket.make():ticket.make),pair=newScanKey();
@@ -116,6 +116,7 @@ export function createScanDesk({host,timeKeys,now=Date.now,showFor=75000,answerI
   if(action==='passkey'||action==='login'){
    if(!loginOnly(ticket)||typeof ticket.want.onPasskey!=='function'||typeof ticket.want.onLogin!=='function')return reply(404,{error:'Log in on the login page.'});
    if(ticket.used||ticket.busy)return reply(409,{error:'This request was answered.'});
+   if(action==='passkey'){ticket.challenges=(ticket.challenges??0)+1;if(ticket.challenges>20)return reply(429,{error:'Too many tries. Scan the code on the screen again.'});}
    if(action==='passkey')try{return reply(200,await ticket.want.onPasskey(caller));}catch(error){return failed(error,'The login could not start. Try again.');}
    const {id,...response}=body.credential??{},text=(value,max)=>typeof value==='string'&&value.length<=max&&/^[A-Za-z0-9_-]+$/.test(value);
    if(!text(id,1366)||Object.keys(response).sort().join()!=='authenticatorData,clientDataJSON,signature,userHandle'||!Object.values(response).every(value=>text(value,4096)))return reply(400,{error:'This passkey answer could not be read.'});

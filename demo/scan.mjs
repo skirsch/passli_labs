@@ -94,7 +94,11 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
  function sweep(){
   const at=now();desk.sweep();processor.sweep();
   for(const screen of screens.values()){if(screen.ends<=at)drop(screen);else if(screen.result&&screen.result.ends<=at){clear(screen,true);publish(screen);}}
-  for(const login of logins.values())if(login.ends<=at)logins.delete(login.secret);
+  for(const login of logins.values())if(login.ends<=at){
+   logins.delete(login.secret);
+   // The number was not typed in time: the library ends only a request without an answer.
+   const {screen}=login;if(screen.login===login&&login.number){clear(screen);screen.message='That request ended without an answer.';publish(screen);}
+  }
   for(const account of accounts.values())if(account.ends<=at){accounts.delete(account.id);for(const [key,value] of keys)if(value.account===account.id)keys.delete(key);}
  }
  function screenFor(req,res,kind){
