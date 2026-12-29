@@ -17,6 +17,7 @@ import {assertCurrentAlgorithmPolicy} from '../../packages/identity-protocol/alg
 export function createNativeRPLedger({path,database,onTransition,beforeTransition,site,origin,provider,algorithmPolicies,assuranceFor,signerPolicyFor,requireThreeKeys=false,now=()=>Math.floor(Date.now()/1000),sessionLifetime=3600}){
   if(typeof path!=='string'||!path||typeof algorithmPolicies!=='function'||!Number.isSafeInteger(sessionLifetime)||sessionLifetime<1)throw Error('Durable RP configuration required.');
   const db=database||new DatabaseSync(path);
+  let checkpointTask=null,loginCommits=0;
   db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
     CREATE TABLE IF NOT EXISTS native_challenges (id TEXT PRIMARY KEY, transaction_json TEXT NOT NULL, packet_digest TEXT, result_json TEXT);
     CREATE TABLE IF NOT EXISTS native_deleted_completions (id TEXT PRIMARY KEY);
@@ -27,6 +28,7 @@ export function createNativeRPLedger({path,database,onTransition,beforeTransitio
     CREATE UNIQUE INDEX IF NOT EXISTS native_active_local ON native_bindings(local_id) WHERE active=1;
     CREATE TABLE IF NOT EXISTS native_session_information (token_hash TEXT PRIMARY KEY, value_json TEXT NOT NULL, FOREIGN KEY(token_hash) REFERENCES native_sessions(token_hash) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS native_sessions (token_hash TEXT PRIMARY KEY, binding_id TEXT NOT NULL, generation TEXT NOT NULL, expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS native_session_grants (token_hash TEXT PRIMARY KEY, ticket TEXT NOT NULL, transaction_digest TEXT NOT NULL, subject TEXT NOT NULL, FOREIGN KEY(token_hash) REFERENCES native_sessions(token_hash) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS native_policy_tickets (subject TEXT NOT NULL, cloud_key TEXT NOT NULL, ticket TEXT NOT NULL, PRIMARY KEY(subject,cloud_key));
     CREATE TABLE IF NOT EXISTS native_visits (local_id TEXT PRIMARY KEY, count INTEGER NOT NULL, first_at INTEGER NOT NULL, last_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS native_handoffs (token_hash TEXT PRIMARY KEY, browser TEXT NOT NULL, expires INTEGER NOT NULL, value_json TEXT NOT NULL);
@@ -52,7 +54,19 @@ export function createNativeRPLedger({path,database,onTransition,beforeTransitio
     }
   });
   const getBinding=id=>{const row=db.prepare('SELECT value_json FROM native_bindings WHERE id=?').get(id);return row?JSON.parse(row.value_json):null;};
-  function atomic(fn){measureRP('sqlBegin',()=>db.exec('BEGIN IMMEDIATE'));try{const result=measureRP('sqlWork',fn);measureRP('sqlCommit',()=>db.exec('COMMIT'));return result;}catch(error){db.exec('ROLLBACK');throw error;}}
+  function atomic(fn,{durable=true}={}){
+    // Returning login accepts loss after a host crash. Keep WAL atomicity, but
+    // omit the per-commit fsync and checkpoint from the response's critical path.
+    const checkpoint=durable?null:db.prepare('PRAGMA wal_autocheckpoint').get().wal_autocheckpoint;
+    try{
+      if(!durable)db.exec('PRAGMA synchronous=NORMAL; PRAGMA wal_autocheckpoint=0;');
+      measureRP('sqlBegin',()=>db.exec('BEGIN IMMEDIATE'));
+      try{const result=measureRP('sqlWork',fn);measureRP('sqlCommit',()=>db.exec('COMMIT'));
+        if(!durable&&++loginCommits>=100){loginCommits=0;if(!checkpointTask){checkpointTask=setImmediate(()=>{checkpointTask=null;try{db.exec('PRAGMA wal_checkpoint(PASSIVE)');}catch{console.error(JSON.stringify({event:'rp.checkpoint.failed'}));}});checkpointTask.unref();}}
+        return result;
+      }catch(error){db.exec('ROLLBACK');throw error;}
+    }finally{if(!durable)db.exec('PRAGMA synchronous=FULL; PRAGMA wal_autocheckpoint='+checkpoint+';');}
+  }
   const tokenHash=token=>createHash('sha256').update(token).digest('hex');
   function validateChallenge(transaction,sessionBinding){
     const t=JSON.parse(canonical(validateTransaction(transaction)));
@@ -67,7 +81,7 @@ export function createNativeRPLedger({path,database,onTransition,beforeTransitio
     db.prepare('INSERT INTO native_challenges(id,transaction_json) VALUES(?,?)').run(t.requestID,canonical(t));return t;
   }
   return {
-    close:()=>{if(!database)db.close();},
+    close:()=>{if(checkpointTask)clearImmediate(checkpointTask);checkpointTask=null;if(!database)db.close();},
     setPolicyTicket(subject,ticket){decode64(subject,16);if(typeof ticket!=='string'||ticket.length>2048)reject();db.prepare('INSERT INTO native_policy_tickets VALUES(?,?,?) ON CONFLICT(subject,cloud_key) DO UPDATE SET ticket=excluded.ticket').run(subject,'2',ticket);},
     policyTicket(subject){return db.prepare('SELECT ticket FROM native_policy_tickets WHERE subject=? AND cloud_key=?').get(subject,'2')?.ticket;},
     createHandoff(sessionBinding,{requestedOperation='discover',requestPersonalInformation=false,userIdentifier=null,requestedLevel=1,requestedKeyCount=2,requestedAlgorithm=null,requestedAlgorithms=null,localSession=null}={}){
@@ -131,7 +145,10 @@ export function createNativeRPLedger({path,database,onTransition,beforeTransitio
       const input=JSON.parse(canonical(packet)),id=input.response?.transaction?.requestID;decode64(id,16);
       // The HTTP fast path authenticates the RP-sealed challenge first. Keep its
       // insertion, proof verification, single-use receipt and session in ONE
-      // durable transaction; a rejected proof leaves no pending challenge row.
+      // atomic transaction; a rejected proof leaves no pending challenge row.
+      // Only returning login omits the durable flush; verified key transitions
+      // and registration retain FULL durability. No asynchronous transaction
+      // can interleave with this synchronous connection's temporary setting.
       const fast=prepareLogin?validateChallenge(input.response.transaction,sessionBinding):null;
       if(fast&&fast.operation!=='login')reject('IDENTITY_OPERATION_UNSUPPORTED');
       return atomic(()=>{
@@ -161,6 +178,7 @@ export function createNativeRPLedger({path,database,onTransition,beforeTransitio
         if(binding&&binding.sessionGeneration!==next.sessionGeneration)db.prepare('DELETE FROM native_sessions WHERE binding_id=?').run(next.bindingID);
         let sessionToken=null;
         if(transition.establishSession){sessionToken=randomBytes(32).toString('base64url');db.prepare('INSERT INTO native_sessions VALUES(?,?,?,?)').run(tokenHash(sessionToken),next.bindingID,next.sessionGeneration,time+sessionLifetime);
+          if(input.sessionGrant)db.prepare('INSERT INTO native_session_grants VALUES(?,?,?,?)').run(tokenHash(sessionToken),input.sessionGrant,digest64(expected),next.userIdentifier);
           if(disclosure)db.prepare('INSERT INTO native_session_information VALUES(?,?)').run(tokenHash(sessionToken),canonical(disclosure.values));
           db.prepare('INSERT INTO native_visits VALUES(?,1,?,?) ON CONFLICT(local_id) DO UPDATE SET count=count+1,last_at=excluded.last_at').run(next.localAccountID,time,time);
         }
@@ -170,8 +188,9 @@ export function createNativeRPLedger({path,database,onTransition,beforeTransitio
         if(onTransition){const value=onTransition({transaction:expected,result});if(value?.then)throw Error('RP transition hook must be synchronous.');}
         db.prepare('UPDATE native_challenges SET packet_digest=?,result_json=? WHERE id=?').run(inputDigest,canonical(result),id);
         return result;
-      });
+      },{durable:input.response.transaction.operation!=='login'});
     },
+    sessionGrant(token){decode64(token,32);return db.prepare('SELECT ticket,transaction_digest,subject FROM native_session_grants WHERE token_hash=?').get(tokenHash(token));},
     session(token){
       decode64(token,32);const row=db.prepare('SELECT * FROM native_sessions WHERE token_hash=?').get(tokenHash(token));
       if(!row)return null;

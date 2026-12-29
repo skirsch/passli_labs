@@ -18,6 +18,13 @@ export function validateDescriptor(record,role=record?.role){
   try{return createPublicKey({format:'jwk',key:algorithms[algorithm].jwk(publicKey)});}catch{reject('IDENTITY_KEY_INVALID');}
 }
 export function signProof(value,privateKey,key){const publicKey=validateDescriptor(key);if(privateKey.asymmetricKeyType!==algorithms[key.algorithm].type)reject();const hash=digest(value),result={...keyReference(key),signature:sign(null,hash,privateKey).toString('base64url')};verifyPreparedProof(hash,result,key,publicKey);return result;}
+// The same proof, signed elsewhere (the account signer): signHash(hash) signs
+// the 32-byte digest; the result is verified before it is returned.
+export async function signProofWith(value,signHash,key){const publicKey=validateDescriptor(key),hash=digest(value),signature=await signHash(hash),result={...keyReference(key),signature:Buffer.from(signature).toString('base64url')};verifyPreparedProof(hash,result,key,publicKey);return result;}
+// The provider key in the account signer (system keys in the signer v2): the
+// signer receives the statement itself, checks it is a provider statement and
+// signs its digest; the result is verified here before it is returned.
+export function signProofForValue(value,signValue,key){return signProofWith(value,()=>signValue(value),key);}
 // Private helper: prepared hashes and keys never cross an API/trust boundary.
 function verifyPreparedProof(hash,proof,key,publicKey){
   fields(proof,proofFields(key));

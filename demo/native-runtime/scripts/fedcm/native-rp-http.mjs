@@ -14,6 +14,7 @@ export function createNativeRPHttp({operations,origin,cookieKey,localSessionFor}
  const mac=value=>createHmac('sha256',key).update('passli:rp-browser-context:v1\0'+value).digest();
  const context=req=>{try{const raw=cookie(req,contextCookie),parts=raw?.split('.');if(parts?.length!==2)return null;const [value,signature]=parts;decode64(value,32);const supplied=Buffer.from(decode64(signature,32));return timingSafeEqual(mac(value),supplied)?value:null;}catch{return null;}};
  const header=(name,value,maxAge)=>`${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${maxAge}`;
+ const checkedSession=async token=>token?(operations.checkedSession?operations.checkedSession(token):{session:operations.session(token),suspended:false}):{session:null,suspended:false};
  const challengeMac=value=>createHmac('sha256',key).update('passli:fast-login-challenge:v1\0'+canonical(value)).digest();
  function bootstrap(req,res){
   const value=context(req)||randomBytes(32).toString('base64url'),issuedAt=Math.floor(Date.now()/1000);
@@ -40,7 +41,7 @@ export function createNativeRPHttp({operations,origin,cookieKey,localSessionFor}
    const handoff=/^\/api\/identity\/handoff(?:\/([A-Za-z0-9_-]{43})(?:\/(propose|disclose|submit|finish|cancel))?)?$/.exec(path);
    const receipt=/^\/api\/identity\/completion\/([A-Za-z0-9_-]{22})$/.exec(path);
    const deletion=/^\/api\/identity\/deletion\/([A-Za-z0-9_-]{22})$/.exec(path);
-   const demoDelete=path==='/api/identity/delete-account'&&['https://rp1.passli.app','https://rp2.passli.app'].includes(origin);
+   const demoDelete=path==='/api/identity/delete-account'&&['https://rp1.passli.app','https://rp1.passli.com','https://rp2.passli.app'].includes(origin);
    if(!handoff&&!receipt&&!deletion&&!demoDelete&&!['/api/identity/context','/api/identity/challenge','/api/identity/complete','/api/identity/fast-complete','/api/identity/session','/api/identity/logout'].includes(path))return false;
    try{
     if(handoff){
@@ -59,11 +60,11 @@ export function createNativeRPHttp({operations,origin,cookieKey,localSessionFor}
      if(req.method==='GET'&&ticket&&!action){
       const pending=operations.handoff(ticket);const stage=url.searchParams.get('wait');
       if(stage&&pending.stage===stage)await wait(ticket,stage,req);
-      if(!res.destroyed){const current=operations.handoff(ticket);json(res,200,{origin,stage:current.stage,expires:current.expires,transaction:current.transaction,requestedOperation:current.requestedOperation,userIdentifier:current.userIdentifier,requestedKeyCount:current.requestedKeyCount??2,requestedAlgorithms:current.requestedAlgorithms??null,requestPersonalInformation:current.requestPersonalInformation===true,requestedAlgorithm:current.requestedAlgorithm??null});}return true;
+      if(!res.destroyed){const current=operations.handoff(ticket);json(res,200,{origin,sessionGrantRequired:operations.sessionGrantRequired===true,stage:current.stage,expires:current.expires,transaction:current.transaction,requestedOperation:current.requestedOperation,userIdentifier:current.userIdentifier,requestedKeyCount:current.requestedKeyCount??2,requestedAlgorithms:current.requestedAlgorithms??null,requestPersonalInformation:current.requestPersonalInformation===true,requestedAlgorithm:current.requestedAlgorithm??null});}return true;
      }
      if(req.method!=='POST'){json(res,405,{error:'METHOD_NOT_ALLOWED'});return true;}
      const input=await body(req);
-     if(!ticket){const binding=context(req);if(req.headers.origin!==origin||!binding){json(res,403,{error:'IDENTITY_BROWSER_CONTEXT_REQUIRED'});return true;}const sessionToken=cookie(req,sessionCookie);let localSession=null;if(sessionToken)try{localSession=operations.session(sessionToken);}catch{}if(localSessionFor)localSession=localSessionFor(req,binding);const started=operations.startHandoff(binding,input,localSession),link='passli://rp-login?'+new URLSearchParams({origin,ticket:started.ticket});json(res,200,{...started,link,qr:await QRCode.toDataURL(link,{width:320,margin:4})});return true;}
+     if(!ticket){const binding=context(req);if(req.headers.origin!==origin||!binding){json(res,403,{error:'IDENTITY_BROWSER_CONTEXT_REQUIRED'});return true;}const sessionToken=cookie(req,sessionCookie);let localSession=null;if(sessionToken)try{localSession=(await checkedSession(sessionToken)).session;}catch{}if(localSessionFor)localSession=localSessionFor(req,binding);const started=operations.startHandoff(binding,input,localSession),link='passli://rp-login?'+new URLSearchParams({origin,ticket:started.ticket});json(res,200,{...started,link,qr:await QRCode.toDataURL(link,{width:320,margin:4})});return true;}
      if(action==='propose'){json(res,200,{transaction:await operations.proposeHandoff(ticket,input)});notify(ticket);return true;}
      if(action==='disclose'){json(res,200,operations.discloseHandoff(ticket,input));return true;}
      if(action==='submit'){json(res,200,await operations.submitHandoff(ticket,input));notify(ticket);return true;}
@@ -85,9 +86,10 @@ export function createNativeRPHttp({operations,origin,cookieKey,localSessionFor}
     }
     if(req.method==='GET'&&path==='/api/identity/session'){
      if(req.headers['sec-fetch-site']!=='cross-site'&&!context(req)){const value=randomBytes(32).toString('base64url');res.setHeader('Set-Cookie',header(contextCookie,value+'.'+mac(value).toString('base64url'),3600));}
-     const token=cookie(req,sessionCookie);let session=null;if(token)try{session=operations.session(token);}catch{}
+     const token=cookie(req,sessionCookie);let state={session:null,suspended:false};if(token)try{state=await checkedSession(token);}catch{}
      const fastChallenge=req.headers['sec-fetch-site']!=='cross-site'?bootstrap(req,res):null;
-     json(res,200,{session,...(fastChallenge?{fastChallenge}:{})});return true;
+     if(token&&!state.session&&!state.suspended){const current=res.getHeader('Set-Cookie');res.setHeader('Set-Cookie',[...(current?[current].flat():[]),header(sessionCookie,'',0)]);}
+     json(res,200,{...state,...(fastChallenge?{fastChallenge}:{})});return true;
     }
     if(req.method!=='POST'||req.headers.origin!==origin){json(res,403,{error:'IDENTITY_ORIGIN_DENIED'});return true;}
     const binding=context(req);if(!binding){json(res,403,{error:'IDENTITY_BROWSER_CONTEXT_REQUIRED'});return true;}
@@ -113,10 +115,10 @@ export function createNativeRPHttp({operations,origin,cookieKey,localSessionFor}
     if(demoDelete){
      const token=cookie(req,sessionCookie);if(!token||!operations.session(token)){json(res,401,{error:'IDENTITY_LOCAL_SESSION_REQUIRED'});return true;}
      if(input.confirm!==true||Object.keys(input).length!==1){json(res,400,{error:'IDENTITY_CONFIRMATION_REQUIRED'});return true;}
-     const result=operations.deleteAccount(token);res.setHeader('Set-Cookie',header(sessionCookie,'',0));json(res,200,result);return true;
+     if(!(await checkedSession(token)).session)reject("IDENTITY_LOCAL_SESSION_REQUIRED");const result=operations.deleteAccount(token);res.setHeader('Set-Cookie',header(sessionCookie,'',0));json(res,200,result);return true;
     }
     if(path==='/api/identity/challenge'){
-     const token=cookie(req,sessionCookie);let localSession=null;if(token)try{localSession=operations.session(token);}catch{}
+     const token=cookie(req,sessionCookie);let localSession=null;if(token)try{localSession=(await checkedSession(token)).session;}catch{}
      json(res,200,{transaction:await operations.prepare(input,binding,localSession)});return true;
     }
     if(path==='/api/identity/complete'){

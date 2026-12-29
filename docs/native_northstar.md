@@ -65,7 +65,7 @@ transaction. Completion validates the required signatures and provider enrollmen
 certificate, browser context, current policy, nonce, expiry and stored keyset.
 The local session is rechecked inside SQLite's transaction. A failed local check
 rolls back both the cryptographic receipt and account writes. Unlink requires
-approval level 4, the required registered signatures, and the exact account/binding. It clears
+approval Level 3 (Face ID on the phone), the required registered signatures, and the exact account/binding. It clears
 the keyset and invalidates Passli sessions while retaining notes and password
 access. Old receipts cannot restore an unlinked binding. Site expiry still removes
 demo accounts and links 30 minutes after creation; activity does not extend it.

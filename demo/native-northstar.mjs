@@ -82,7 +82,7 @@ export function createNativeNorthstar({db,origin,config,version,now=Date.now}){
   const w=s&&read('ns_browsers',s.browser),operation=input.operation||'discover';if(!w||w.pending)fail();
   if(operation==='discover'){if(validSession(w))fail();}
   else if(!['link','unlink'].includes(operation)||!validSession(w))fail();
-  const result=start(binding,operation==='unlink'?{...input,requestedLevel:4}:input,s);w.pending={ticket:result.ticket,operation,expires:result.expires*1000,sessionID:w.session?.id||null};write('ns_browsers',s.browser,w);return result;
+  const result=start(binding,operation==='unlink'?{...input,requestedLevel:3}:input,s);w.pending={ticket:result.ticket,operation,expires:result.expires*1000,sessionID:w.session?.id||null};write('ns_browsers',s.browser,w);return result;
  },async finishHandoff(ticket,binding,consent){
   const pending=ledger.handoff(ticket,binding);
   if(pending.transaction?.operation==='create_account'&&pending.stage!=='complete'){

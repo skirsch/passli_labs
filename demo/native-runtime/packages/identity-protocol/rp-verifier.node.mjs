@@ -9,7 +9,8 @@ const copy=value=>JSON.parse(canonical(value));
 // policy, then atomically consumes the challenge and commits this transition.
 // No request-supplied public key is trusted for an existing binding.
 export function verifyRPTransition(packet,{expected,binding,site:registeredSite,origin,provider,algorithmPolicies,now}){
-  fields(packet,['response','newKeyProofs','enrollmentCertificate']);
+  fields(packet,['response','newKeyProofs','enrollmentCertificate',...(packet.sessionGrant?['sessionGrant']:[])]);
+  if(packet.sessionGrant&&(typeof packet.sessionGrant!=='string'||packet.sessionGrant.length>2048))reject('IDENTITY_SESSION_GRANT_INVALID');
   const t=validateTransaction(expected),c=t.context;
   site(registeredSite);site(origin);
   if(!['create_account','link','login','unlink','rekey','suspend','resume'].includes(t.operation)||c.site!==registeredSite||c.origin!==origin)reject('IDENTITY_RP_MISMATCH');

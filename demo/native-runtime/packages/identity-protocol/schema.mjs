@@ -13,10 +13,12 @@ const controlKeys=value=>{if(!Array.isArray(value)||value.length!==1)reject();va
 const threshold=v=>{if(v!==1)reject();};
 const user=v=>descriptor(v,'user'),cloud=v=>descriptor(v,'cloud');
 const rules={
-  login:{rp:true,params:{}},
+  // A person may have to answer these on the phone, which takes up to ten minutes. The servers still give 60 seconds:
+  // they may give more once no installed app or page checks the old limit any more (security_preferences.md).
+  login:{rp:true,ttl:600,params:{}},
   create_account:{rp:true,ttl:1800,params:{pub1:user,pub2:cloud}},
   link:{rp:true,ttl:1800,params:{pub1:user,pub2:cloud}},
-  unlink:{rp:true,params:{}},
+  unlink:{rp:true,ttl:600,params:{}},
   rekey:{rp:true,ttl:1800,params:{pub1:user,pub2:cloud,nextKeysetVersion:revision,nextControlEpoch:revision}},
   suspend:{rp:true,params:{incidentID:nonempty}},
   resume:{rp:true,ttl:1800,params:{nextControlEpoch:revision}},
@@ -24,14 +26,14 @@ const rules={
   control_keys_replace:{ttl:1800,params:{currentKeysetDigest:b32,controlKeys,threshold,nextControlVersion:revision}},
   device_add:{ttl:1800,params:{deviceID:nonempty,authorizationPublicKey:'device-key',encryptionPublicKey:'encryption-key',pairingID:b16,pairingCommitment:b32}},
   device_recover:{ttl:300,params:{deviceID:nonempty,authorizationPublicKey:'device-key',biometricPublicKey:'device-key',encryptionPublicKey:'encryption-key',vaultKeyDigest:b32,recoveryBundleDigest:b32,pairingID:b16,pairingCommitment:b32}},
-  device_remove:{params:{deviceID:nonempty,deviceKeyID:b32,deviceRevision:revision}},
-  device_disable:{params:{deviceID:nonempty,deviceKeyID:b32,deviceRevision:revision,reason:nonempty}},
-  device_enable:{params:{deviceID:nonempty,deviceKeyID:b32,deviceRevision:revision,reason:nonempty}},
-  security_key_add:{ttl:300,params:{credentialID:nonempty,registrationDigest:b32,name:nonempty}},
-  security_key_remove:{params:{credentialID:nonempty,registrationDigest:b32,name:nonempty}},
-  signing_lock:{params:{lockRevision:revision,nextLockRevision:revision}},
-  signing_unlock:{params:{lockRevision:revision,nextLockRevision:revision}},
-  policy_update:{params:{policyID:nonempty,currentRevision:revision,nextRevision:revision,policy:'policy'}},
+  device_remove:{ttl:600,params:{deviceID:nonempty,deviceKeyID:b32,deviceRevision:revision}},
+  device_disable:{ttl:600,params:{deviceID:nonempty,deviceKeyID:b32,deviceRevision:revision,reason:nonempty}},
+  device_enable:{ttl:600,params:{deviceID:nonempty,deviceKeyID:b32,deviceRevision:revision,reason:nonempty}},
+  security_key_add:{ttl:600,params:{credentialID:nonempty,registrationDigest:b32,name:nonempty}},
+  security_key_remove:{ttl:600,params:{credentialID:nonempty,registrationDigest:b32,name:nonempty}},
+  signing_lock:{ttl:600,params:{lockRevision:revision,nextLockRevision:revision}},
+  signing_unlock:{ttl:600,params:{lockRevision:revision,nextLockRevision:revision}},
+  policy_update:{ttl:600,params:{policyID:nonempty,currentRevision:revision,nextRevision:revision,policy:'policy'}},
   recovery_update:{params:{recoveryRevision:revision,nextRecoveryRevision:revision,recoveryManifest:'recovery-manifest'}},
   provider_transfer:{ttl:1800,params:{sourceProvider:site,destinationProvider:site,destinationEnclavePolicy:'enclave-policy',ownerEpoch:revision,nextOwnerEpoch:revision,recordsDigest:b32,policyRevision:revision}},
   passkey_share_grant:{ttl:1800,params:{grantID:b16,grantRevision:revision,credentialID:nonempty,rpId:nonempty,shareEpoch:revision,ownerAccountID:accountID,recipientAccountID:accountID,recipientControlVersion:revision,recipientDeviceKeyID:b32,recipientEncryptionKey:'encryption-key',recipientEncryptionKeyID:b32,policy:'passkey-share-policy',validFrom:timestamp,validUntil:timestamp}},
@@ -53,8 +55,7 @@ export const factorPolicyOperations=Object.freeze(['account_create','control_key
 export function defaultIdentityAssurance(operation){
   if(!factorPolicyOperations.includes(operation))reject('IDENTITY_OPERATION_UNSUPPORTED');
   if(['login','create_account','link'].includes(operation))return {schema:'passli:loa:four:v1',requiredLevel:1,achievedLevel:1,factors:['registered-device'],policyRevision:'0'};
-  const recoveryControl=['account_create','device_add','policy_update','signing_lock','signing_unlock','security_key_add','security_key_remove'].includes(operation),level=recoveryControl?3:4;
-  return {schema:'passli:loa:four:v1',requiredLevel:level,achievedLevel:level,factors:recoveryControl?['mobile-approval','fresh-biometric']:['mobile-approval','fresh-biometric','security-key'],policyRevision:'0'};
+  return {schema:'passli:loa:four:v1',requiredLevel:3,achievedLevel:3,factors:['mobile-approval','fresh-biometric'],policyRevision:'0'};
 }
 export function validateIdentityPolicy(value){
   if(value?.kind==='algorithm'){
@@ -84,7 +85,8 @@ export function validateTransaction(t,{schemas={}}={}){
   if(t.operation==='device_recover'){if(t.assurance!==null)reject();}
   else if(t.operation!=='suspend')validateAssurance(t.assurance);
   if(t.operation==='device_add'&&t.parameters.deviceName!==undefined){const name=t.parameters.deviceName;if(typeof name!=='string'||!name.trim()||name!==name.trim()||name.length>100||/[\u0000-\u001f\u007f]/.test(name))reject('IDENTITY_DEVICE_NAME_INVALID');}
-  fields(t.parameters,[...Object.keys(r.params),...(t.operation==='device_add'&&t.parameters.deviceName!==undefined?['deviceName']:[]),...(r.params.pub1&&c.signerPolicy?['pub3']:[])]);if(r.params.pub1&&c.signerPolicy)descriptor(t.parameters.pub3,'independent');for(const [k,v]of Object.entries(r.params)){
+  if(t.operation==='device_add'&&t.parameters.pairingNetwork!==undefined){const n=t.parameters.pairingNetwork;fields(n,['ip','nameRevision','unfamiliar','confirmed']);text(n.ip,64);if(!Number.isSafeInteger(n.nameRevision)||n.nameRevision<1||typeof n.unfamiliar!=='boolean'||typeof n.confirmed!=='boolean'||n.unfamiliar&&!n.confirmed)reject('PAIRING_IP_CONFIRMATION_REQUIRED');}
+  fields(t.parameters,[...(t.operation==='device_add'&&t.parameters.pairingNetwork!==undefined?['pairingNetwork']:[]),...Object.keys(r.params),...(t.operation==='device_add'&&t.parameters.deviceName!==undefined?['deviceName']:[]),...(r.params.pub1&&c.signerPolicy?['pub3']:[])]);if(r.params.pub1&&c.signerPolicy)descriptor(t.parameters.pub3,'independent');for(const [k,v]of Object.entries(r.params)){
     if(typeof v==='function')v(t.parameters[k]);
     else {const validator=pairingSchemas[v]||(v==='policy'?validateIdentityPolicy:schemas[v]);if(typeof validator!=='function'||validator(t.parameters[k])!==true)reject('IDENTITY_SCHEMA_UNSUPPORTED');}
   }

@@ -1,6 +1,6 @@
 import {fields,reject,site} from './encoding.mjs';
 import {validateTransaction} from './schema.mjs';
-import {digest64,signProof,verifyProof,validateDescriptor} from './crypto.node.mjs';
+import {digest64,signProof,signProofForValue,verifyProof,validateDescriptor} from './crypto.node.mjs';
 
 function enrollment(t){validateTransaction(t);if(!['create_account','link'].includes(t.operation))reject('IDENTITY_ENROLLMENT_CERTIFICATE_INVALID');}
 function root(key){validateDescriptor(key,'provider');if(key.algorithm!=='ML-DSA-87-pure-over-SHA256')reject('IDENTITY_ENROLLMENT_ROOT_INVALID');}
@@ -12,6 +12,13 @@ export function issueEnrollmentCertificate(transaction,{issuer,key,privateKey,no
   if(!Number.isSafeInteger(now)||now<transaction.issuedAt||now>=transaction.expiresAt)reject('IDENTITY_EXPIRED');
   const statement={domain:'passli:provider-enrollment:v1',issuer,transactionDigest:digest64(transaction),issuedAt:now,expiresAt:transaction.expiresAt};
   return {statement,proof:signProof(statement,privateKey,key)};
+}
+// The same certificate signed by the provider key in the account signer.
+export async function issueEnrollmentCertificateWith(transaction,{issuer,key,signValue,now}){
+  enrollment(transaction);site(issuer);root(key);
+  if(!Number.isSafeInteger(now)||now<transaction.issuedAt||now>=transaction.expiresAt)reject('IDENTITY_EXPIRED');
+  const statement={domain:'passli:provider-enrollment:v1',issuer,transactionDigest:digest64(transaction),issuedAt:now,expiresAt:transaction.expiresAt};
+  return {statement,proof:await signProofForValue(statement,signValue,key)};
 }
 export function verifyEnrollmentCertificate(transaction,certificate,{issuer,roots,now}){
   enrollment(transaction);site(issuer);fields(certificate,['statement','proof']);

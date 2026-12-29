@@ -5,16 +5,16 @@ import {randomBytes} from 'node:crypto';
 import {canonical,fields,parseWire,reject,site} from '../../packages/identity-protocol/encoding.mjs';
 import {validateAlgorithmPolicies} from '../../packages/identity-protocol/algorithm-policy.mjs';
 import {validateAssurance} from '../../packages/identity-protocol/schema.mjs';
-import {verifyProof} from '../../packages/identity-protocol/crypto.node.mjs';
+import {verifyProof,digest64} from '../../packages/identity-protocol/crypto.node.mjs';
 import {assertLoginChallenge} from '../../packages/identity-protocol/fast-login.mjs';
 
 // Fetch outside SQLite's transaction, then hold a request-local immutable policy
 // snapshot during its synchronous verification/commit. No cross-user cache.
-export function createNativeRPPolicy({origin,providerOrigin,rpPolicy,rpAssuranceFor,rpSignerPolicyFor=()=>({minimum:1,revision:'0'}),fetch:request=fetch}){
+export function createNativeRPPolicy({origin,providerOrigin,rpPolicy,rpAssuranceFor,rpSignerPolicyFor=()=>({minimum:1,revision:'0'}),requireSessionGrants=false,fetch:request=fetch}){
  site(origin);site(providerOrigin);if(typeof rpAssuranceFor!=='function')throw Error('RP minimum assurance required.');
  const state=new AsyncLocalStorage();
  const current=subject=>{const value=state.getStore();if(!value||value.userIdentifier!==subject)reject('IDENTITY_POLICY_UNAVAILABLE');return value;};
- async function load(ticket,userIdentifier){
+ async function load(ticket,userIdentifier,transactionDigest){
   if(typeof ticket!=='string'||ticket.length>2048)reject('IDENTITY_POLICY_TICKET_INVALID');
   const response=await request(providerOrigin+'/api/identity/rp-policy',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({ticket,site:origin,userIdentifier,requestID:randomBytes(16).toString('base64url')}),signal:AbortSignal.timeout(5000)});
   if(!response.ok||!response.body)reject('IDENTITY_POLICY_UNAVAILABLE');
@@ -22,6 +22,11 @@ export function createNativeRPPolicy({origin,providerOrigin,rpPolicy,rpAssurance
   try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>32768)reject('IDENTITY_POLICY_INVALID');chunks.push(value);}}
   catch(error){await reader.cancel().catch(()=>{});throw error;}finally{reader.releaseLock();}
   const value=parseWire(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
+  if(transactionDigest){
+   fields(value,['site','userIdentifier','sessionGrant']);const grant=value.sessionGrant;
+   if(value.site!==origin||value.userIdentifier!==userIdentifier||grant?.transactionDigest!==transactionDigest||typeof grant.active!=='boolean'||typeof grant.suspended!=='boolean'||grant.active&&grant.suspended)reject('IDENTITY_SESSION_GRANT_INVALID');
+   return grant;
+  }
   fields(value,['site','userIdentifier','policies','assurance',...(value.signers?['signers']:[])]);if(value.signers)validateSignerMinimum(value.signers);
   if(value.site!==origin||value.userIdentifier!==userIdentifier)reject('IDENTITY_POLICY_INVALID');
   validateAlgorithmPolicies(value.policies);if(canonical(value.policies.rp)!==canonical(rpPolicy))reject('IDENTITY_POLICY_CHANGED');
@@ -34,8 +39,15 @@ export function createNativeRPPolicy({origin,providerOrigin,rpPolicy,rpAssurance
   signerPolicyFor:subject=>({user:current(subject).signers||{minimum:2,revision:'0'},rp:validateSignerMinimum(rpSignerPolicyFor(subject))}),
   assuranceFor:(operation,subject)=>current(subject).assurance[operation],
   bind(ledger,operations){
+   async function requireGrant(packet){
+    if(!requireSessionGrants||!['login','create_account','link'].includes(packet?.response?.transaction?.operation))return;
+    if(!packet.sessionGrant)reject('IDENTITY_CLIENT_UPDATE_REQUIRED');
+    const t=packet.response.transaction,value=await load(packet.sessionGrant,t.context.userIdentifier,digest64(t));
+    if(!value.active)reject('IDENTITY_SESSION_GRANT_INACTIVE');
+   }
    async function withPolicy(subject,ticket,run){const snapshot=await load(ticket,subject);return state.run(snapshot,run);}
    async function packetPolicy(packet,run){
+    await requireGrant(packet);
     const t=packet?.response?.transaction,proofs=packet?.response?.signatures?.filter(p=>p.role==='cloud');
     const registration=t?.operation==='create_account'&&packet.response.signatures?.length===0;
     if(!t||!registration&&!(t.operation==='login'&&t.context.signerPolicy?.requiredRoles.length===1)&&proofs?.length!==1)reject('IDENTITY_SIGNATURE_INVALID');
@@ -44,7 +56,21 @@ export function createNativeRPPolicy({origin,providerOrigin,rpPolicy,rpAssurance
     return withPolicy(subject,ledger.policyTicket(subject),run);
    }
    return {...operations,
-    fastComplete(packet,challenge,browser){
+    sessionGrantRequired:requireSessionGrants,
+    async checkedSession(token){
+     const session=operations.session(token);if(!session)return {session:null,suspended:false};
+     if(!requireSessionGrants)return {session,suspended:false};
+     try{const grant=ledger.sessionGrant(token);if(!grant)throw Error('Missing session grant');const state=await load(grant.ticket,grant.subject,grant.transaction_digest);
+      // Re-read after the network operation: a concurrent local logout or
+      // binding revocation must never be undone by this status response.
+      const current=operations.session(token);if(!current)return {session:null,suspended:false};
+      if(state.active)return {session:current,suspended:false};
+      if(state.suspended)return {session:null,suspended:true};
+     }catch{}
+     operations.logout(token);return {session:null,suspended:false};
+    },
+    async fastComplete(packet,challenge,browser){
+     await requireGrant(packet);
      const t=assertLoginChallenge(packet?.response?.transaction,challenge),subject=t.context.userIdentifier,binding=ledger.bindingForSubject(subject);
      if(!binding)return {registrationRequired:true};
      if(binding.state!=='active')reject('IDENTITY_BINDING_UNKNOWN');
