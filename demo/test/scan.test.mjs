@@ -5,6 +5,7 @@ import {createCipheriv,createHash,createPublicKey,diffieHellman,generateKeyPairS
 import jsQR from 'jsqr';
 import {createDemo} from '../server.mjs';
 import {hotelTerms,networkOf,wireDetails} from '../scan.mjs';
+import {checkNetworks} from '../scripts/check-networks.mjs';
 import {passliTimeKeys} from '../native-runtime/packages/scan-request-company.mjs';
 import {qrSvg} from '../qr.mjs';
 
@@ -169,6 +170,18 @@ test('one scan logs the TV in with the passkey of the page, and makes no account
  assert.deepEqual((await first.send()).data,{done:true});assert.equal((await tv.state()).state,'done');assert.equal((await first.send()).status,410,'once');
  const far=await inApp(f,tv,own,'198.51.100.9');assert.equal(far.asked.same_network,false);assert.deepEqual((await far.send()).data,{done:true});
  assert.equal((await tv.ask('passkey/delete',{})).data.state,'waiting','deleting the passkey logs the TV out');
+});
+test('the phone hears "another network" only where that is known',async t=>{
+ const f=await fixture(t),mine=passkey(),near='2001:db8:1:2::7',of=async(screenAt,phoneAt,fixed=f)=>{const tv=fixed.screen('tv',screenAt);await tv.state();return (await inApp(fixed,tv,mine,phoneAt)).asked;};mine.create({user:{id:b64('somebody')},challenge:'x'});
+ for(const [tv,phone,same] of [['203.0.113.7','203.0.113.7',true],['203.0.113.7','198.51.100.9',false],[near,'2001:db8:1:2:aaaa::1',true],[near,'2001:db8:1:3::7',false]])assert.equal((await of(tv,phone)).same_network,same,tv+' '+phone);
+ // One home can have a TV on IPv4 and a phone on IPv6. An address that is missing or changed says nothing either.
+ for(const [tv,phone] of [['203.0.113.7',near],[near,'203.0.113.7'],['203.0.113.7','10.0.0.4'],['','203.0.113.7']])assert.equal('same_network' in await of(tv,phone),false,tv+' '+phone);
+ let at='203.0.113.7';const moved=f.screen('tv',()=>at);await moved.state();const phone=f.newPhone('203.0.113.7'),ticket=f.ticketOf(await moved.state());await phone.ask(ticket);at='198.51.100.9';await moved.state();assert.equal('same_network' in (await phone.ask(ticket,'passkey')).data,false,'the TV changed its network');
+ const plain=await fixture(t,{addressHeader:null});assert.equal('same_network' in await of('203.0.113.7','198.51.100.9',plain),false,'no header is set');
+ // The check of the README. A TV that sends the header itself counts only where the web server lets it.
+ const check=(options,where=f)=>checkNetworks(where.base,options).then(({networks})=>networks);
+ assert.equal(await check({headers:{'X-Real-IP':'203.0.113.7'}}),'same');assert.equal(await check({headers:{'X-Real-IP':'203.0.113.7'},forge:'X-Real-IP'}),'different','a header that is not overwritten is found');assert.equal(await check({},plain),'unknown');
+ const {ticket:shown}=await checkNetworks(f.base,{tvOnly:true,headers:{'X-Real-IP':'203.0.113.7'}});assert.equal(await check({ticket:shown,headers:{'X-Real-IP':'198.51.100.9'}}),'different');
 });
 test('a wrong signature logs nobody in, and leaves the TV free to try again',async t=>{
  const f=await fixture(t),mine=passkey(),tv=f.screen('tv');await tv.state();await createPasskey(tv,mine);

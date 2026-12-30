@@ -286,10 +286,22 @@ for. The format is in skirsch/passli, `docs/specs/identity/scan_request.md`.
   can't log in inside the app.
 - `DEMO_ADDRESS_HEADER` names the header in which the web server in front gives the visitor's
   address, for example `X-Real-IP`. Set it only if that server always overwrites the header.
-  Without it, the request says that the phone is on another network, or that this isn't known.
-  Before setting it, open the demo from two networks and check that they differ, and that a
-  header sent by a visitor is overwritten. Behind a CDN the header must carry the visitor's
-  address, not the CDN's: otherwise strangers count as one network.
+  Without it, networks are unknown, and a TV login never shows "This TV is not on your network."
+  Behind a CDN the header must carry the visitor's address, not the CDN's: otherwise strangers
+  count as one network, or one home as two. Check it after setting it, from the `demo` folder:
+  1. In the web server's settings, see that it always overwrites the header for the demo.
+  2. Same network: `node scripts/check-networks.mjs https://demo.passli.app` says `same`.
+     `unknown` means that the header isn't set, or isn't named right.
+  3. Two networks: `node scripts/check-networks.mjs https://demo.passli.app --tv` prints a
+     command. Run it within a minute on a computer elsewhere. It says `different`. If it says
+     `unknown`, one of them has an IPv6 address and the other an IPv4 one: those can't be
+     compared, so try another computer.
+  4. A visitor's own header counts for nothing: step 2 with `--forge X-Real-IP`, or the name of
+     your header, still says `same`.
+  5. With an iPhone: scan `/tv/` once on the same Wi-Fi, where no line about the network shows,
+     and once with the phone's Wi-Fi off: "This TV is not on your network."
+
+  A phone with a VPN or iCloud Private Relay is on another network by its address, also at home.
 - Everything is only in memory and deleted after 30 minutes at most. A card number is never
   stored, only its last 4 digits. A license number is never sent.
 - On a local address a phone can't answer. `test/scan.test.mjs` plays the phone.

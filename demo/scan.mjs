@@ -134,7 +134,7 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
     // A phone that can log in inside Passli does it here, without the page. `caller` is its network.
     // Only the passkey made on this page is asked for. Without one, an ID that nobody has says so:
     // an empty list would mean any passkey of this address, also a deleted one or Northstar's.
-    async onPasskey(caller){usable(login);const {requestId,options}=await challenge(login),mine=passkeyOf(screen);login.request=requestId;return {challenge:options.challenge,rp_id:options.rpId,allow:[mine?.id??id(16)],same_network:isNear(login,caller)};},
+    async onPasskey(caller){usable(login);const {requestId,options}=await challenge(login),mine=passkeyOf(screen),near=isNear(login,caller);login.request=requestId;return {challenge:options.challenge,rp_id:options.rpId,allow:[mine?.id??id(16)],...(near===undefined?{}:{same_network:near})};},
     async onLogin({credential}){usable(login);const requestId=login.request;login.request=null;await check(login,{requestId,response:credential});}};
   }
   if(screen.kind==='schwab'){
@@ -185,7 +185,9 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
  const passkeyOf=screen=>screen.account&&accounts.has(screen.account)?[...keys.values()].find(({account})=>account===screen.account):undefined;
  function forget(account){accounts.delete(account);for(const [key,value] of keys)if(value.account===account)keys.delete(key);}
  function loggedIn(login){const {screen}=login;login.done=true;screen.open?.end();screen.open=null;screen.login=null;screen.result={account:login.account,ends:Math.min(now()+keep,accounts.get(login.account)?.ends??0)};publish(screen);}
- const isNear=(login,network)=>!!network&&network===login.network&&network===login.screen.network;
+ // Undefined when it can't be known: an address is missing, the screen changed its own, or one is
+ // IPv4 and the other IPv6, as a TV and a phone in one home can have. The phone warns only for false.
+ const isNear=(login,network)=>!network||!login.network||login.network!==login.screen.network||network.includes(':')!==login.network.includes(':')?undefined:network===login.network;
  function usable(login){
   if(logins.get(login.secret)!==login||login.ends<=now())stop(410,'This login ended. Scan the QR code on the TV again.');
   if(login.done)stop(409,'This passkey was used already. Look at the TV.');
