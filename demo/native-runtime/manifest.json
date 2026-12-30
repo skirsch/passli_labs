@@ -22,7 +22,7 @@
     "scripts/fedcm/native-rp-operations.mjs": "a9289d86ada71c2b9f3183636061abf66ec9e5b0f2711f73e35aa23269d90059",
     "scripts/fedcm/native-rp-policy.mjs": "9f02da54a56a7da3bc57a43d5ea89283bc4a39255a15035554ca88d8dc934d85",
     "scripts/fedcm/native-rp-timing.mjs": "7e92d44632c0f70a5b7865ab5bc562ebb85334280a428c0abe010d1fd32e2d17",
-    "scripts/fedcm/rp-passkey-ceremony.mjs": "7c2ab995054a413bf860536557ccb1dfc075677fd564a7eaed6cf644f90563b3",
+    "scripts/fedcm/rp-passkey-ceremony.mjs": "4770d32dd85f4b7f4b1519752c724d914ce5fec0491e1b8e3284c83ce9a60243",
     "scripts/fedcm/rp-passkeys.mjs": "f6c8e06e6b39e3a1fc72fdd73753d24eba4c5d69e20812d0b24eff06863508ac"
   }
 }

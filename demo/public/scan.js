@@ -56,10 +56,18 @@ async function gone(credentialId){
  // An answer that was late may not know the passkey yet: ask once more before a password manager drops it.
  try{const response=await fetch(api('state'));if(!response.ok||(await response.json()).passkey===credentialId)return;}catch{return;}
  try{await window.PublicKeyCredential?.signalUnknownCredential?.({rpId:location.hostname,credentialId});}catch{/* It keeps a passkey that no longer works. */}}
+// The browser's quiet way first: a password manager may save it with no question, right after this click.
+// Where it doesn't, the browser asks as usual.
+async function made(ceremony,options){
+ let quiet=false;try{quiet=(await window.PublicKeyCredential?.getClientCapabilities?.())?.conditionalCreate===true;}catch{/* An older browser. */}
+ // Some browsers never answer it when there is nobody to save it.
+ if(quiet){const stop=new AbortController(),timer=setTimeout(()=>stop.abort(),3000);try{return await ceremony('register',options,{mediation:'conditional',signal:stop.signal});}catch{/* It asks. */}finally{clearTimeout(timer);}}
+ return ceremony('register',options);
+}
 async function create(){
  if(busy)return;busy=true;error='';render();let answer;
  const call=async(path,body)=>{const response=await fetch(api('passkey/'+path),{method:'POST',headers:{'Content-Type':'application/json','X-Demo-CSRF':state.csrf},body:JSON.stringify(body)}),given=await response.json();if(!response.ok)throw Error(given.error);return given;};
- try{const {passkeyCeremony}=await import('/scan-passkey.js'),{requestId,options}=await call('options',{});answer=await call('verify',{requestId,response:await passkeyCeremony('register',options)});}
+ try{const {passkeyCeremony}=await import('/scan-passkey.js'),{requestId,options}=await call('options',{});answer=await call('verify',{requestId,response:await made(passkeyCeremony,options)});}
  catch(caught){error=caught.name==='NotAllowedError'?'No passkey was created.':caught.message;}
  busy=false;if(answer)await show(answer);else render();
 }
