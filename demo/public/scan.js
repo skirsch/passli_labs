@@ -15,13 +15,14 @@ window.addEventListener('passli:result',async event=>{
  await post('signed',{id,result:reply.result});
 });
 async function signHere(){
- if(asked||busy)return;error='';const typed=document.querySelector('#amount')?.value;if(typed!==state.amount&&!await post('restart',{amount:typed}))return;
+ if(asked||busy)return;clearTimeout(later);error='';const typed=document.querySelector('#amount')?.value;if(!sameAmount(typed)&&!await post('restart',{amount:typed}))return;
  try{const response=await fetch(api('ask'),{method:'POST',headers:{'Content-Type':'application/json','X-Demo-CSRF':state.csrf},body:'{}'}),answer=await response.json();if(!response.ok)throw Error(answer.error);
   const page=crypto.randomUUID();asked={id:answer.id,page,timer:setTimeout(()=>{asked=null;note='';error='No answer from Passli. Try again, or scan the code.';render();},300000)};note='Approve it in the Passli window.';render();window.dispatchEvent(new CustomEvent('passli:sign',{detail:JSON.stringify({id:page,request:answer.request})}));
  }catch(caught){error=caught.message;render();}
 }
 const signedBy=signed=>signed.agent?'Signed by the customer’s AI agent, at Level '+signed.level:'Signed at Level '+signed.level+(signed.level===3?', with Face ID':'');
 const signedPart=signed=>`<p class="checked">Checked: ${escape(signedBy(signed))}, at ${escape(time(signed.signedAt))}.</p><p class="quiet">Key of the signature: ${escape(signed.key)}. A real bank compares it with the key that the customer registered.</p>`;
+const sameAmount=value=>/^\d+(\.\d*)?$/.test(value??'')&&Number(value)===Number(state.amount);
 const levelOf=amount=>Number(amount)<1000?1:3;
 function bank(again){
  if(kind==='schwab')return state.state==='done'?`<h1>You both know who is there</h1><p>The agent said the code on your phone, and you confirmed that it is you.</p>${again('Start again')}`
@@ -29,7 +30,7 @@ function bank(again){
   :`<h1>Is this call real?</h1><p>You are on the phone with somebody who says that they are from the bank. Scan this code.</p>${qr('QR code to check the call with Passli')}`;
  if(state.state==='done')return `<h1>Wire approved</h1><p class="amount">${escape(state.wire.amount)}</p><p>To <strong>OpenAI</strong>. The bank asked for Level ${state.wire.level}${state.wire.level<3?' or higher':''}.</p>${signedPart(state.signed)}<p class="quiet">Demonstration only. No money moved.</p>${again('New wire')}`;
  if(state.state==='opened')return `<h1>Look at your phone</h1><p>Your phone has the wire. Approve it there with Face ID.</p>${again('Start again')}`;
- return `<h1>Wire funds</h1><label for="amount">Amount (USD)</label><input id="amount" inputmode="decimal" autocomplete="off" value="${escape(state.amount)}"><div class="details"><span>Recipient</span><strong>OpenAI</strong><span>Routing number (fictional)</span><strong>000000000</strong><span>Account number (fictional)</span><strong>000123456789</strong><span>Approval level</span><strong id="level">Level ${levelOf(state.amount)}</strong></div>${extension&&state.mode==='real'?`<button data-action="sign">Approve with Passli</button><p class="quiet">Below $1,000 the bank asks for Level 1. From $1,000 it asks for Level 3: Face ID on your phone. Your Passli settings may ask for more.</p><p>Or scan with your phone, always at Level 3:</p>`:'<p>Approve with your phone. That is always Level 3, with Face ID.</p>'}${qr('QR code to approve the wire with Passli')}`;
+ return `<h1>Wire funds</h1><label for="amount">Amount (USD)</label><input id="amount" inputmode="decimal" autocomplete="off" value="${escape(state.amount)}"><div class="details"><span>Recipient</span><strong>OpenAI</strong><span>Routing number (fictional)</span><strong>000000000</strong><span>Account number (fictional)</span><strong>000123456789</strong><span>Approval level</span><strong id="level">Level ${levelOf(state.amount)}</strong></div>${extension&&state.mode==='real'?`<button data-action="sign">Approve with Passli</button><p class="quiet">Below $1,000 the bank asks for Level 1. From $1,000 it asks for Level 3: Face ID on your phone, or an AI agent that you gave Level 3. Your Passli settings may ask for more.</p><p>Or scan with your phone, always at Level 3:</p>`:'<p>Approve with your phone. That is always Level 3, with Face ID.</p>'}${qr('QR code to approve the wire with Passli')}`;
 }
 function render(){
  clearTimeout(timer);
@@ -67,7 +68,7 @@ async function post(path,body){
 }
 root.addEventListener('click',event=>{const action=event.target.closest('[data-action]')?.dataset.action;if(!action)return;if(action==='sign'){void signHere();return;}const name=document.querySelector('#tv-name')?.value;void post('restart',name?{name}:{});});
 // A new amount is a new request, so the QR code changes with it.
-let later;root.addEventListener('input',event=>{if(event.target.id!=='amount')return;const {value}=event.target;document.querySelector('#level').textContent='Level '+levelOf(value);clearTimeout(later);later=setTimeout(()=>{if(state.state==='waiting'&&!asked&&Number(value)>0&&value!==state.amount)void post('restart',{amount:value});},500);});
+let later;root.addEventListener('input',event=>{if(event.target.id!=='amount')return;const {value}=event.target;document.querySelector('#level').textContent='Level '+levelOf(value);clearTimeout(later);later=setTimeout(function change(){if(busy){later=setTimeout(change,200);return;}if(state.state==='waiting'&&!asked&&value.trim()&&!sameAmount(value))void post('restart',{amount:value});},600);});
 // The head office bills the token. The demo's card processor says yes or no; no card is billed.
 office?.addEventListener('click',async event=>{
  const what=event.target.closest('[data-bill]')?.dataset.bill;if(!what)return;event.target.disabled=true;

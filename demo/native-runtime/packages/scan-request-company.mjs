@@ -53,7 +53,7 @@ function signed(publicKey,message,signature){try{return publicKey.length===2592&
  * values of https://api.passli.app/api/official-key: anybody can make a key and write "Level 3",
  * and only Passli's time stamp says that the key and the level are Passli's. `agent`: an AI agent of
  * the user signed by itself; then `level` is the agent's. The caller checks that the request is its own, not
- * expired, and not used before.
+ * expired, and not used before. A request with "human" is refused here: packages/authz-verify checks those.
  */
 export function checkPersonalSignature({requestText,origin,signature:file,timeKeys,minLevel=3}){
  if(file?.format!=='passli-official-signature-v2'||typeof file.statement!=='string'||typeof file.time?.statement!=='string')refuse('SCAN_SIGNATURE_MISSING');

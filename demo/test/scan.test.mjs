@@ -192,6 +192,13 @@ test('the wire: one scan at Level 3, or the browser at the level that the bank a
  const other=f.screen('wire');await other.state();const mine=(await page.ask('ask',{})).data;assert.equal((await other.ask('signed',{id:mine.id,result:personal(mine.request)})).status,410,'another browser');
  f.advance(5*minute+1);assert.equal((await page.ask('signed',{id:mine.id,result:personal(mine.request)})).status,410);
 });
+test('the browser way: new time-stamp keys are read, and an amount that changed meanwhile ends the request',async t=>{
+ const old=signer();let fresh=0,held=null;const f=await fixture(t,{timeKeys:async again=>{if(held)await held;if(again)fresh++;return [again?passli.spki:old.spki];}}),page=f.screen('wire');await page.state();
+ let got=(await page.ask('ask',{})).data;assert.equal((await page.ask('signed',{id:got.id,result:personal(got.request)})).data.state,'done');assert.equal(fresh,1);
+ await page.ask('restart',{amount:'5'});got=(await page.ask('ask',{})).data;let go;held=new Promise(resolve=>{go=resolve;});const late=page.ask('signed',{id:got.id,result:personal(got.request,{level:1})});await new Promise(resolve=>setTimeout(resolve,50));
+ await page.ask('restart',{amount:'900000'});go();assert.equal((await late).status,410);const state=await page.state();assert.deepEqual([state.state,state.amount],['waiting','900000.00']);
+ held=null;got=(await page.ask('ask',{})).data;await f.newPhone().ask(f.ticketOf(await page.state()));assert.equal((await page.ask('signed',{id:got.id,result:personal(got.request)})).data.state,'done','a phone that only looked does not stop it');
+});
 test('the bank call: the phone and the agent have the same code, and one approval confirms the customer',async t=>{
  const f=await fixture(t),page=f.screen('schwab'),state=await page.state();assert.match(state.code,/^\d\d$/);
  const phone=f.newPhone(),ticket=f.ticketOf(state),{text}=await phone.ask(ticket),asked=JSON.parse(text);assert.equal(asked.host,'demo.passli.app');assert.ok(asked.about.includes(state.code)&&asked.asks[0].text.includes('the code '+state.code));

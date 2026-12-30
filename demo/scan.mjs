@@ -94,7 +94,7 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
  const secure=origin.startsWith('https:'),host=secure?new URL(origin).host:'demo.passli.app',cookieName=(secure?'__Host-':'')+'passli-demo-screen';
  const screens=new Map(),logins=new Map(),accounts=new Map(),keys=new Map(),listeners=new Map(),desk=createScanDesk({host,timeKeys,now}),processor=createDemoProcessor({now}),issuer=createDemoIssuer();
  const cookie=req=>req.headers.cookie?.split(';').map(part=>part.trim()).find(part=>part.startsWith(cookieName+'='))?.slice(cookieName.length+1);
- const signatureKeys=async()=>typeof timeKeys==='function'?timeKeys():timeKeys;
+ const signatureKeys=async fresh=>typeof timeKeys==='function'?timeKeys(fresh):timeKeys;
  /** Ends every QR code and open request of a screen, and with `all` what it received. */
  function clear(screen,all=false){
   for(const code of [screen.shown,screen.before,screen.open])code?.end();screen.shown=screen.before=screen.open=null;if(screen.login)logins.delete(screen.login.secret);screen.login=null;
@@ -253,7 +253,7 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
     if(path==='/api/scan/restart'){
      // Start again: the answer is deleted now, and every QR code of this screen ends.
      clear(screen,true);screen.message='';if(kind==='tv'&&typeof body.name==='string'&&/^[A-Za-z0-9 .,'-]{1,40}$/.test(body.name.trim()))screen.desk=body.name.trim();
-     if(kind==='wire'){screen.asked.clear();if(body.amount!==undefined)screen.amount=wireDetails(body.amount).amount;}if(kind==='schwab')screen.code=newCode(screen.code);
+     if(kind==='wire'){screen.asked=new Map();if(body.amount!==undefined)screen.amount=wireDetails(body.amount).amount;}if(kind==='schwab')screen.code=newCode(screen.code);
      publish(screen);return json(200,view(screen));
     }
     // The same wire, signed in the browser: an AuthZ 2.0 request for the Passli extension.
@@ -264,10 +264,13 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
      screen.asked.set(name,{request,level,shown,ends:exp*1000});return json(200,{id:name,request});
     }
     if(kind==='wire'&&path==='/api/scan/signed'){
-     const asked=screen.asked.get(body.id);screen.asked.delete(body.id);if(!asked||asked.ends<=now())stop(410,'This request ended. Try again.');
-     const keys=await signatureKeys().catch(()=>stop(503,'The signature could not be checked now. Try again.'));let signature;
-     try{signature=checkPersonalSignature({requestText:asked.request,origin,signature:typeof body.result==='string'?JSON.parse(body.result):body.result,timeKeys:keys,minLevel:asked.level});}catch{stop(400,'The bank refused this signature.');}
-     if(screen.result||screen.open)stop(409,'This wire was approved already.');
+     const mine=screen.asked,asked=mine.get(body.id),end=()=>stop(410,'This request ended. Try again.');mine.delete(body.id);if(!asked||asked.ends<=now())end();
+     const check=async fresh=>checkPersonalSignature({requestText:asked.request,origin,signature:typeof body.result==='string'?JSON.parse(body.result):body.result,timeKeys:await signatureKeys(fresh).catch(()=>stop(503,'The signature could not be checked now. Try again.')),minLevel:asked.level});let signature;
+     // Passli may have a new time-stamp key since the last read.
+     try{signature=await check(false).catch(error=>{if(error.code!=='SCAN_TIME_INVALID')throw error;return check(true);});}catch(error){if(error.plain)throw error;stop(400,'The bank refused this signature.');}
+     // The amount may have changed, or the phone may have been faster, while the keys were read.
+     if(screen.asked!==mine||screens.get(screen.key)!==screen)end();
+     if(screen.result)stop(409,'This wire was approved already.');
      clear(screen);Object.assign(screen,{message:'',result:{ends:now()+keep,wire:{amount:asked.shown,level:asked.level},signed:receipt(signature)}});publish(screen);return json(200,view(screen));
     }
     if(path==='/api/scan/bill'){
