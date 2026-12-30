@@ -252,8 +252,9 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
     ownPage();if(req.headers['x-demo-csrf']!==screen.csrf)stop(403,'Reload this page.');const body=await readBody(req,path==='/api/scan/signed'?65536:4096);
     if(path==='/api/scan/restart'){
      // Start again: the answer is deleted now, and every QR code of this screen ends.
+     const {amount}=wireDetails(kind==='wire'?body.amount??screen.amount:undefined);
      clear(screen,true);screen.message='';if(kind==='tv'&&typeof body.name==='string'&&/^[A-Za-z0-9 .,'-]{1,40}$/.test(body.name.trim()))screen.desk=body.name.trim();
-     if(kind==='wire'){screen.asked=new Map();if(body.amount!==undefined)screen.amount=wireDetails(body.amount).amount;}if(kind==='schwab')screen.code=newCode(screen.code);
+     if(kind==='wire'){screen.asked=new Map();screen.amount=amount;}if(kind==='schwab')screen.code=newCode(screen.code);
      publish(screen);return json(200,view(screen));
     }
     // The same wire, signed in the browser: an AuthZ 2.0 request for the Passli extension.

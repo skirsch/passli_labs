@@ -189,6 +189,7 @@ test('the wire: one scan at Level 3, or the browser at the level that the bank a
  for(const level of [1,2])assert.equal((await inBrowser('1000.00',level)).reply.status,400,'too low');assert.equal((await inBrowser('1000.00',3)).reply.data.state,'done');
  for(const more of [{by:signer()},{site:'https://evil.example'}])assert.equal((await inBrowser('1000.00',3,more)).reply.status,400);
  await page.ask('restart',{amount:'5.00'});const cheap=(await page.ask('ask',{})).data;await page.ask('restart',{amount:'900000.00'});assert.equal((await page.ask('signed',{id:cheap.id,result:personal(cheap.request,{level:1})})).status,410,'a new amount ends the old request');
+ const shown=f.ticketOf(await page.state());assert.equal((await page.ask('restart',{amount:'5,000'})).status,400);assert.equal((await page.ask('qr?ticket='+shown)).status,200,'the code on the page still works');
  const other=f.screen('wire');await other.state();const mine=(await page.ask('ask',{})).data;assert.equal((await other.ask('signed',{id:mine.id,result:personal(mine.request)})).status,410,'another browser');
  f.advance(5*minute+1);assert.equal((await page.ask('signed',{id:mine.id,result:personal(mine.request)})).status,410);
 });
