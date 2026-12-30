@@ -52,7 +52,10 @@ function render(){
  if(state.turnsIn!==undefined)timer=setTimeout(()=>{if(document.visibilityState==='visible')void refresh();},state.turnsIn+200);
 }
 // The page's own passkey. The browser's password manager makes it, and hears here, in the standard way, that the site deleted it.
-async function gone(credentialId){try{await window.PublicKeyCredential?.signalUnknownCredential?.({rpId:location.hostname,credentialId});}catch{/* It keeps a passkey that no longer works. */}}
+async function gone(credentialId){
+ // An answer that was late may not know the passkey yet: ask once more before a password manager drops it.
+ try{const response=await fetch(api('state'));if(!response.ok||(await response.json()).passkey===credentialId)return;}catch{return;}
+ try{await window.PublicKeyCredential?.signalUnknownCredential?.({rpId:location.hostname,credentialId});}catch{/* It keeps a passkey that no longer works. */}}
 async function create(){
  if(busy)return;busy=true;error='';render();let answer;
  const call=async(path,body)=>{const response=await fetch(api('passkey/'+path),{method:'POST',headers:{'Content-Type':'application/json','X-Demo-CSRF':state.csrf},body:JSON.stringify(body)}),given=await response.json();if(!response.ok)throw Error(given.error);return given;};

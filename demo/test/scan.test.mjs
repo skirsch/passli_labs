@@ -113,6 +113,7 @@ function passkey(){
 test('two buttons: one passkey for this browser, made and deleted here',async t=>{
  const f=await fixture(t),tv=f.screen('tv'),mine=passkey();assert.equal((await tv.state()).passkey,null);
  const {data}=await tv.ask('passkey/options',{});assert.deepEqual([data.options.rp,data.options.user.name],[{id:'demo.passli.app',name:'TV Demo'},'Viewer']);
+ const again=await tv.ask('passkey/options',{});assert.equal(again.data.requestId,data.requestId,'one open registration for each page');
  const response=mine.create(data.options),other=f.screen('tv');await other.state();assert.equal((await other.ask('passkey/verify',{requestId:data.requestId,response})).status,400,'another browser’s challenge');
  for(const headers of [{'X-Demo-CSRF':'wrong'},{Origin:'https://evil.example'}])for(const step of ['options','verify','delete'])assert.equal((await tv.ask('passkey/'+step,{},headers)).status,403);
  const made=await createPasskey(tv,mine);assert.equal(made.status,200,made.text);assert.equal(made.data.passkey,response.id);assert.equal((await other.state()).passkey,null);
@@ -162,7 +163,7 @@ async function inApp(f,tv,mine,at){
 }
 test('one scan logs the TV in with the passkey of the page, and makes no account',async t=>{
  const f=await fixture(t),mine=passkey(),tv=f.screen('tv');await tv.state();
- mine.create({user:{id:b64('somebody')},challenge:'x'});const none=await inApp(f,tv,mine);assert.equal(none.asked.allow,undefined);const refused=await none.send();assert.equal(refused.status,400);assert.match(refused.data.error,/does not know this passkey/);assert.equal((await none.phone.ask(none.ticket,'account',{request_hash:'0'.repeat(64)})).status,410);assert.equal((await tv.state()).state,'opened');
+ mine.create({user:{id:b64('somebody')},challenge:'x'});const none=await inApp(f,tv,mine);assert.equal(none.asked.allow.length,1,'an ID that nobody has: the phone then says that there is no passkey');assert.notEqual(none.asked.allow[0],none.credential.id);const refused=await none.send();assert.equal(refused.status,400);assert.match(refused.data.error,/does not know this passkey/);assert.equal((await none.phone.ask(none.ticket,'account',{request_hash:'0'.repeat(64)})).status,410);assert.equal((await tv.state()).state,'opened');
  await tv.ask('restart',{});const own=passkey(),made=await createPasskey(tv,own);assert.equal(made.status,200,made.text);
  const first=await inApp(f,tv,own);assert.deepEqual([first.asked.rp_id,first.asked.same_network,first.asked.allow],['demo.passli.app',true,[made.data.passkey]]);
  assert.deepEqual((await first.send()).data,{done:true});assert.equal((await tv.state()).state,'done');assert.equal((await first.send()).status,410,'once');

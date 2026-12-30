@@ -286,7 +286,7 @@ for. The format is in skirsch/passli, `docs/specs/identity/scan_request.md`.
   can't log in inside the app.
 - `DEMO_ADDRESS_HEADER` names the header in which the web server in front gives the visitor's
   address, for example `X-Real-IP`. Set it only if that server always overwrites the header.
-  Without it, every phone counts as one on another network, which the hotel's request warns of.
+  Without it, the request says that the phone is on another network, or that this isn't known.
   Before setting it, open the demo from two networks and check that they differ, and that a
   header sent by a visitor is overwritten. Behind a CDN the header must carry the visitor's
   address, not the CDN's: otherwise strangers count as one network.

@@ -115,7 +115,7 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
    if(network&&[...screens.values()].filter(other=>other.network===network).length>=maxScreensOfNetwork)stop(429,'Too many demo screens are open on this network. Try again later.');
    // The one that was used longest ago, and that no phone is answering, makes room.
    if(screens.size>=maxScreens)drop([...screens.values()].find(old=>!old.open)??stop(503,'Too many demo screens are open. Try again later.'));
-   screen={key,kind,csrf:id(),desk:desks[kind],...(kind==='wire'?{amount:'1000.00',asked:new Map()}:kind==='schwab'?{code:newCode()}:{}),shown:null,before:null,open:null,login:null,result:null,message:'',account:null};
+   screen={key,kind,csrf:id(),desk:desks[kind],...(kind==='wire'?{amount:'1000.00',asked:new Map()}:kind==='schwab'?{code:newCode()}:{}),shown:null,before:null,open:null,login:null,result:null,message:'',account:null,registering:null};
   }
   // Use keeps the screen and its cookie; an answer keeps its own end.
   screens.delete(key);screens.set(key,screen);screen.network=network;if(screen.login&&screen.login.network!==network)screen.login.network=null;screen.ends=now()+keep;
@@ -132,8 +132,9 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
    const login={secret:id(),screen,ends:now()+5*minute,network:code().network,challenges:0,account:null,done:false};screen.login=login;logins.set(login.secret,login);
    return {...both,company:'TV Demo',purpose:'Log in to TV Demo',asks:[{kind:'login',url:'https://'+host+'/tv/login/#'+login.secret}],
     // A phone that can log in inside Passli does it here, without the page. `caller` is its network.
-    // With a passkey made on this page, that one is asked for.
-    async onPasskey(caller){usable(login);const {requestId,options}=await challenge(login),mine=passkeyOf(screen);login.request=requestId;return {challenge:options.challenge,rp_id:options.rpId,...(mine?{allow:[mine.id]}:{}),same_network:isNear(login,caller)};},
+    // Only the passkey made on this page is asked for. Without one, an ID that nobody has says so:
+    // an empty list would mean any passkey of this address, also a deleted one or Northstar's.
+    async onPasskey(caller){usable(login);const {requestId,options}=await challenge(login),mine=passkeyOf(screen);login.request=requestId;return {challenge:options.challenge,rp_id:options.rpId,allow:[mine?.id??id(16)],same_network:isNear(login,caller)};},
     async onLogin({credential}){usable(login);const requestId=login.request;login.request=null;await check(login,{requestId,response:credential});}};
   }
   if(screen.kind==='schwab'){
@@ -255,9 +256,13 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
       publish(screen);return json(200,view(screen));
      }
      if(mine)stop(409,'This page has a passkey already.');
-     if(path==='/api/scan/passkey/options'){const {requestId,options}=await passkeys.options({operation:'register',createAccount:true},owner,null);return json(200,{requestId,options:{...options,user:{...options.user,name:'Viewer',displayName:'Viewer'}}});}
+     if(path==='/api/scan/passkey/options'){
+      // One open registration for each page, so that no page can fill the list of challenges that all share.
+      if(!(screen.registering?.ends>now())){const {requestId,options}=await passkeys.options({operation:'register',createAccount:true},owner,null);screen.registering={ends:now()+4*minute,given:{requestId,options:{...options,user:{...options.user,name:'Viewer',displayName:'Viewer'}}}};}
+      return json(200,screen.registering.given);
+     }
      if(path==='/api/scan/passkey/verify'){
-      const {account}=await verified({requestId:body.requestId,response:body.response},owner);
+      screen.registering=null;const {account}=await verified({requestId:body.requestId,response:body.response},owner);
       // Another tab of this browser may have been faster, or the screen is gone.
       if(passkeyOf(screen)||screens.get(screen.key)!==screen){forget(account);stop(409,'This page has a passkey already.');}
       // A request that a phone has open was made without it.
