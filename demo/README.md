@@ -291,7 +291,8 @@ for. The format is in skirsch/passli, `docs/specs/identity/scan_request.md`.
   count as one network, or one home as two. Check it after setting it, from the `demo` folder:
   1. In the web server's settings, see that it always overwrites the header for the demo.
   2. Same network: `node scripts/check-networks.mjs https://demo.passli.app` says `same`.
-     `unknown` means that the header isn't set, or isn't named right.
+     `unknown` means that the header isn't set or isn't named right, or that this computer
+     changed between IPv4 and IPv6 during the check: then run it again.
   3. Two networks: `node scripts/check-networks.mjs https://demo.passli.app --tv` prints a
      command. Run it within a minute on a computer elsewhere. It says `different`. If it says
      `unknown`, one of them has an IPv6 address and the other an IPv4 one: those can't be

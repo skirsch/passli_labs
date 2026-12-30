@@ -95,7 +95,8 @@ export function checkScanSignature(input){
  * `caller` is what the server passes to `phone`, such as the network that the phone is on.
  * same_network: true or false only where the site knows both. With false the phone says "This TV is
  * not on your network.", or "This screen ..." unless `desk` has the word TV. Leave it out when an address is not known, or one is IPv4 and
- * the other IPv6: a TV and a phone in one home can differ like that.
+ * the other IPv6, or two IPv6 networks share their first 56 bits: a TV and a phone in one home can
+ * differ like that.
  */
 export function createScanDesk({host,timeKeys,now=Date.now,showFor=75000,answerIn=300000,maxTickets=5000}){
  const tickets=new Map(),reply=(status,body={})=>({status,body:typeof body==='string'?body:JSON.stringify(body)});

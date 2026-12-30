@@ -173,10 +173,11 @@ test('one scan logs the TV in with the passkey of the page, and makes no account
 });
 test('the phone hears "another network" only where that is known',async t=>{
  const f=await fixture(t),mine=passkey(),near='2001:db8:1:2::7',of=async(screenAt,phoneAt,fixed=f)=>{const tv=fixed.screen('tv',screenAt);await tv.state();return (await inApp(fixed,tv,mine,phoneAt)).asked;};mine.create({user:{id:b64('somebody')},challenge:'x'});
- for(const [tv,phone,same] of [['203.0.113.7','203.0.113.7',true],['203.0.113.7','198.51.100.9',false],[near,'2001:db8:1:2:aaaa::1',true],[near,'2001:db8:1:3::7',false]])assert.equal((await of(tv,phone)).same_network,same,tv+' '+phone);
+ for(const [tv,phone,same] of [['203.0.113.7','203.0.113.7',true],['203.0.113.7','198.51.100.9',false],[near,'2001:db8:1:2:aaaa::1',true],[near,'2001:db8:2:2::7',false],[near,'2001:db8:1:102::7',false]])assert.equal((await of(tv,phone)).same_network,same,tv+' '+phone);
  // One home can have a TV on IPv4 and a phone on IPv6. An address that is missing or changed says nothing either.
- for(const [tv,phone] of [['203.0.113.7',near],[near,'203.0.113.7'],['203.0.113.7','10.0.0.4'],['','203.0.113.7']])assert.equal('same_network' in await of(tv,phone),false,tv+' '+phone);
- let at='203.0.113.7';const moved=f.screen('tv',()=>at);await moved.state();const phone=f.newPhone('203.0.113.7'),ticket=f.ticketOf(await moved.state());await phone.ask(ticket);at='198.51.100.9';await moved.state();assert.equal('same_network' in (await phone.ask(ticket,'passkey')).data,false,'the TV changed its network');
+ for(const [tv,phone] of [['203.0.113.7',near],[near,'203.0.113.7'],[near,'2001:db8:1:3::7'],['203.0.113.7','10.0.0.4'],['','203.0.113.7']])assert.equal('same_network' in await of(tv,phone),false,tv+' '+phone);
+ // The TV changes its address after the scan: the first one still counts.
+ for(const [first,later,same] of [['203.0.113.7','198.51.100.9',undefined],['198.51.100.9','203.0.113.7',undefined],['198.51.100.9','198.51.100.10',false],['198.51.100.9','',undefined]]){let at=first;const moved=f.screen('tv',()=>at);await moved.state();const phone=f.newPhone('203.0.113.7'),ticket=f.ticketOf(await moved.state());await phone.ask(ticket);at=later;await moved.state();assert.equal((await phone.ask(ticket,'passkey')).data.same_network,same,first+' '+later);}
  const plain=await fixture(t,{addressHeader:null});assert.equal('same_network' in await of('203.0.113.7','198.51.100.9',plain),false,'no header is set');
  // The check of the README. A TV that sends the header itself counts only where the web server lets it.
  const check=(options,where=f)=>checkNetworks(where.base,options).then(({networks})=>networks);

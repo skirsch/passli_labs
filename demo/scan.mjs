@@ -84,6 +84,15 @@ export function networkOf(req,header=null){
  return all.slice(0,4).map(part=>parseInt(part,16).toString(16)).join(':')+'::/64';
 }
 
+/**
+ * Whether two of these are one network. Undefined when it can't be known: one is missing, one is
+ * IPv4 and the other IPv6, or they are neighbors on IPv6. A TV and a phone in one home can be all of that.
+ */
+export function sameNetwork(a,b){
+ if(!a||!b||a.includes(':')!==b.includes(':'))return undefined;if(a===b)return true;if(!a.includes(':'))return false;
+ const home=value=>value.split(':').slice(0,4).map((part,at)=>parseInt(part,16)>>(at===3?8:0)).join(':');return home(a)===home(b)?undefined:false;
+}
+
 // The same request in the form that opens the app on every phone that has it, like a pairing
 // code. iPhones learn only after days that https://passli.app/s belongs to Passli; from then on
 // the web link is better, because a phone without Passli gets a page that explains it.
@@ -118,7 +127,7 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
    screen={key,kind,csrf:id(),desk:desks[kind],...(kind==='wire'?{amount:'1000.00',asked:new Map()}:kind==='schwab'?{code:newCode()}:{}),shown:null,before:null,open:null,login:null,result:null,message:'',account:null,registering:null};
   }
   // Use keeps the screen and its cookie; an answer keeps its own end.
-  screens.delete(key);screens.set(key,screen);screen.network=network;if(screen.login&&screen.login.network!==network)screen.login.network=null;screen.ends=now()+keep;
+  screens.delete(key);screens.set(key,screen);screen.network=network;screen.ends=now()+keep;
   res.setHeader('Set-Cookie',cookieName+'='+mine+'; HttpOnly; SameSite=Lax; Path=/; Max-Age='+keep/1000+(secure?'; Secure':''));return screen;
  }
  // What a phone gets when it opens the QR code of this screen.
@@ -185,9 +194,9 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
  const passkeyOf=screen=>screen.account&&accounts.has(screen.account)?[...keys.values()].find(({account})=>account===screen.account):undefined;
  function forget(account){accounts.delete(account);for(const [key,value] of keys)if(value.account===account)keys.delete(key);}
  function loggedIn(login){const {screen}=login;login.done=true;screen.open?.end();screen.open=null;screen.login=null;screen.result={account:login.account,ends:Math.min(now()+keep,accounts.get(login.account)?.ends??0)};publish(screen);}
- // Undefined when it can't be known: an address is missing, the screen changed its own, or one is
- // IPv4 and the other IPv6, as a TV and a phone in one home can have. The phone warns only for false.
- const isNear=(login,network)=>!network||!login.network||login.network!==login.screen.network||network.includes(':')!==login.network.includes(':')?undefined:network===login.network;
+ // The screen counts from when it showed the code. If it changed its address since then, both must
+ // say the same. Undefined when it can't be known: the phone warns only for false.
+ const isNear=(login,network)=>{const was=sameNetwork(login.network,network);return was===sameNetwork(login.screen.network,network)?was:undefined;};
  function usable(login){
   if(logins.get(login.secret)!==login||login.ends<=now())stop(410,'This login ended. Scan the QR code on the TV again.');
   if(login.done)stop(409,'This passkey was used already. Look at the TV.');
