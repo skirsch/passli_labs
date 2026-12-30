@@ -84,6 +84,15 @@ export function networkOf(req,header=null){
  return all.slice(0,4).map(part=>parseInt(part,16).toString(16)).join(':')+'::/64';
 }
 
+/**
+ * Whether two of these are one network. Undefined when it can't be known: one is missing, one is
+ * IPv4 and the other IPv6, or they are neighbors on IPv6. A TV and a phone in one home can be all of that.
+ */
+export function sameNetwork(a,b){
+ if(!a||!b||a.includes(':')!==b.includes(':'))return undefined;if(a===b)return true;if(!a.includes(':'))return false;
+ const home=value=>value.split(':').slice(0,4).map((part,at)=>parseInt(part,16)>>(at===3?8:0)).join(':');return home(a)===home(b)?undefined:false;
+}
+
 // The same request in the form that opens the app on every phone that has it, like a pairing
 // code. iPhones learn only after days that https://passli.app/s belongs to Passli; from then on
 // the web link is better, because a phone without Passli gets a page that explains it.
@@ -105,7 +114,9 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
   const at=now();desk.sweep();processor.sweep();
   for(const screen of screens.values()){if(screen.ends<=at)drop(screen);else if(screen.result&&screen.result.ends<=at){clear(screen,true);publish(screen);}}
   for(const login of logins.values())if(login.ends<=at)logins.delete(login.secret);
-  for(const account of accounts.values())if(account.ends<=at){accounts.delete(account.id);for(const [key,value] of keys)if(value.account===account.id)keys.delete(key);}
+  for(const account of accounts.values())if(account.ends<=at)forget(account.id);
+  // The page hears that its passkey is gone.
+  for(const screen of screens.values())if(screen.account&&!accounts.has(screen.account)){screen.account=null;publish(screen);}
  }
  function screenFor(req,res,kind){
   const value=cookie(req),mine=token(value)?value:id(),key=digest(mine).toString('hex')+kind,network=networkOf(req,addressHeader);let screen=screens.get(key);
@@ -113,10 +124,10 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
    if(network&&[...screens.values()].filter(other=>other.network===network).length>=maxScreensOfNetwork)stop(429,'Too many demo screens are open on this network. Try again later.');
    // The one that was used longest ago, and that no phone is answering, makes room.
    if(screens.size>=maxScreens)drop([...screens.values()].find(old=>!old.open)??stop(503,'Too many demo screens are open. Try again later.'));
-   screen={key,kind,csrf:id(),desk:desks[kind],...(kind==='wire'?{amount:'1000.00',asked:new Map()}:kind==='schwab'?{code:newCode()}:{}),shown:null,before:null,open:null,login:null,result:null,message:''};
+   screen={key,kind,csrf:id(),desk:desks[kind],...(kind==='wire'?{amount:'1000.00',asked:new Map()}:kind==='schwab'?{code:newCode()}:{}),shown:null,before:null,open:null,login:null,result:null,message:'',account:null,registering:null};
   }
   // Use keeps the screen and its cookie; an answer keeps its own end.
-  screens.delete(key);screens.set(key,screen);screen.network=network;if(screen.login&&screen.login.network!==network)screen.login.network=null;screen.ends=now()+keep;
+  screens.delete(key);screens.set(key,screen);screen.network=network;screen.ends=now()+keep;
   res.setHeader('Set-Cookie',cookieName+'='+mine+'; HttpOnly; SameSite=Lax; Path=/; Max-Age='+keep/1000+(secure?'; Secure':''));return screen;
  }
  // What a phone gets when it opens the QR code of this screen.
@@ -128,23 +139,12 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
    // The login page opens with a secret, not with the ticket on the screen. Whoever opened the
    // code has it, and that may be somebody who then sends the page on to another person.
    const login={secret:id(),screen,ends:now()+5*minute,network:code().network,challenges:0,account:null,done:false};screen.login=login;logins.set(login.secret,login);
-   return {...both,company:'Ploverbox TV',purpose:'Log in to Ploverbox TV',about:'On the TV named '+screen.desk,notice:'This is a demo. Your account is deleted after 30 minutes. Its passkey stays in Passli, for the next time.',asks:[{kind:'login',url:'https://'+host+'/tv/login/#'+login.secret}],
+   return {...both,company:'TV Demo',purpose:'Log in to TV Demo',asks:[{kind:'login',url:'https://'+host+'/tv/login/#'+login.secret}],
     // A phone that can log in inside Passli does it here, without the page. `caller` is its network.
-    async onPasskey(caller){usable(login);const {requestId,options}=await challenge(login,{operation:'login'});login.request=requestId;return {challenge:options.challenge,rp_id:options.rpId,same_network:isNear(login,caller)};},
-    // The first time, or when the account was deleted: what the phone needs to make one.
-    async onAccount(){usable(login);const {requestId,options}=await challenge(login,{operation:'register',createAccount:true});login.newAccount=requestId;return {...options,user:{...options.user,name:'Ploverbox viewer',displayName:'Ploverbox viewer'}};},
-    // A passkey logs in. One without an account gets a new account first.
-    async onLogin({credential,registration}){
-     usable(login);const requestId=login.request,fresh=login.newAccount;login.request=login.newAccount=null;let made=null;
-     const forget=()=>{if(made){accounts.delete(made);for(const [key,value] of keys)if(value.account===made)keys.delete(key);}};
-     if(!keys.has(credential.id)&&registration&&fresh){
-      made=(await verified({requestId:fresh,response:registration},login)).account;const key=keys.get(credential.id);
-      if(key?.account!==made){forget();stop(400,'The passkey could not be checked. Try again.');}
-      // A passkey from before keeps its own user handle. It says nothing about whose account this is.
-      keys.set(credential.id,{...key,userHandle:credential.response.userHandle});
-     }
-     try{await check(login,{requestId,response:credential});}catch(error){forget();throw error;}
-    }};
+    // Only the passkey made on this page is asked for. Without one, an ID that nobody has says so:
+    // an empty list would mean any passkey of this address, also a deleted one or Northstar's.
+    async onPasskey(caller){usable(login);const {requestId,options}=await challenge(login),mine=passkeyOf(screen),near=isNear(login,caller);login.request=requestId;return {challenge:options.challenge,rp_id:options.rpId,allow:[mine?.id??id(16)],...(near===undefined?{}:{same_network:near})};},
+    async onLogin({credential}){usable(login);const requestId=login.request;login.request=null;await check(login,{requestId,response:credential});}};
   }
   if(screen.kind==='schwab'){
    const said=screen.code;
@@ -179,10 +179,10 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
  // The screen itself learns only that it is done and a first name.
  function view(screen){
   const code=shownCode(screen),{result}=screen,wire=screen.kind==='wire'&&wireDetails(screen.amount);
-  return {kind:screen.kind,csrf:screen.csrf,mode,desk:screen.desk,message:screen.message,state:result?'done':screen.open?'opened':'waiting',...(code?{qr:'/api/scan/qr?ticket='+code.ticket,app:appLink(code.link),turnsIn:Math.max(0,code.at+turn-now())}:{}),...(wire?{amount:wire.amount,level:wire.level}:{}),...(screen.kind==='schwab'?{code:screen.code}:{}),...(result?.signed?{signed:result.signed,wire:result.wire}:{}),...(result?.firstName!==undefined?{firstName:result.firstName,...(result.room?{room:result.room}:{})}:{})};
+  return {kind:screen.kind,csrf:screen.csrf,mode,desk:screen.desk,message:screen.message,state:result?'done':screen.open?'opened':'waiting',...(code?{qr:'/api/scan/qr?ticket='+code.ticket,app:appLink(code.link),turnsIn:Math.max(0,code.at+turn-now())}:{}),...(screen.kind==='tv'?{passkey:passkeyOf(screen)?.id??null}:{}),...(wire?{amount:wire.amount,level:wire.level}:{}),...(screen.kind==='schwab'?{code:screen.code}:{}),...(result?.signed?{signed:result.signed,wire:result.wire}:{}),...(result?.firstName!==undefined?{firstName:result.firstName,...(result.room?{room:result.room}:{})}:{})};
  }
  function publish(screen){for(const res of listeners.get(screen.key)||[])if(screens.has(screen.key))res.write('data: '+JSON.stringify(view(screen))+'\n\n');else res.end();}
- const passkeys=createRPPasskeys({origin,name:'Ploverbox TV',algorithms:ordinaryPasskeyAlgorithms,now,ledger:{
+ const passkeys=createRPPasskeys({origin,name:'TV Demo',algorithms:ordinaryPasskeyAlgorithms,now,ledger:{
   passkey:key=>keys.get(key)??null,passkeys:account=>[...keys.values()].filter(value=>value.account===account),
   completePasskey({credential,account,register=false,previousCounter}){
    if(register){if(accounts.size>=maxAccounts)stop(503,'Too many demo accounts. Try again later.');if(keys.has(credential.id))stop(400,'This passkey is in use.');accounts.set(account,{id:account,ends:now()+keep});keys.set(credential.id,{...credential,account});}
@@ -190,32 +190,35 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
    return {account};
   },
  }});
- function loggedIn(login){const {screen}=login;login.done=true;screen.open?.end();screen.open=null;screen.login=null;screen.result={firstName:'',ends:Math.min(now()+keep,accounts.get(login.account)?.ends??0)};publish(screen);}
- const isNear=(login,network)=>!!network&&network===login.network&&network===login.screen.network;
+ // The TV page's own account: made by "Create a passkey", for the browser that shows the page.
+ const passkeyOf=screen=>screen.account&&accounts.has(screen.account)?[...keys.values()].find(({account})=>account===screen.account):undefined;
+ function forget(account){accounts.delete(account);for(const [key,value] of keys)if(value.account===account)keys.delete(key);}
+ function loggedIn(login){const {screen}=login;login.done=true;screen.open?.end();screen.open=null;screen.login=null;screen.result={account:login.account,ends:Math.min(now()+keep,accounts.get(login.account)?.ends??0)};publish(screen);}
+ // The screen counts from when it showed the code. If it changed its address since then, both must
+ // say the same. Undefined when it can't be known: the phone warns only for false.
+ const isNear=(login,network)=>{const was=sameNetwork(login.network,network);return was===sameNetwork(login.screen.network,network)?was:undefined;};
  function usable(login){
   if(logins.get(login.secret)!==login||login.ends<=now())stop(410,'This login ended. Scan the QR code on the TV again.');
   if(login.done)stop(409,'This passkey was used already. Look at the TV.');
  }
- async function challenge(login,options){if(++login.challenges>maxChallenges)stop(429,'Too many tries. Scan the QR code on the TV again.');return passkeys.options(options,login.secret,null);}
- async function verified(answer,login){
-  try{return await passkeys.verify(answer,login.secret,null);}
-  catch(error){if(error.plain)throw error;stop(400,error.code==='PASSKEY_NOT_REGISTERED'?'No Ploverbox account has this passkey. Accounts of this demo last 30 minutes. Create a new one.':'The passkey could not be checked. Try again.');}
+ async function challenge(login){if(++login.challenges>maxChallenges)stop(429,'Too many tries. Scan the QR code on the TV again.');return passkeys.options({operation:'login'},login.secret,null);}
+ async function verified(answer,owner){
+  try{return await passkeys.verify(answer,owner,null);}
+  catch(error){if(error.plain)throw error;stop(400,error.code==='PASSKEY_NOT_REGISTERED'?'TV Demo does not know this passkey. Create a new one on its page.':'The passkey could not be checked. Try again.');}
  }
  // One scan and one passkey: nothing more is asked, on any network.
  async function check(login,answer){
-  const done=await verified(answer,login);usable(login);login.account=done.account;loggedIn(login);
+  const done=await verified(answer,login.secret);usable(login);login.account=done.account;loggedIn(login);
  }
  async function loginCall(req,path,body){
   if(!token(body.login))stop(400,'This link is not complete. Scan the QR code on the TV again.');
   const login=logins.get(body.login);if(!login||login.ends<=now())stop(410,'This login ended. Scan the QR code on the TV again.');
-  const {screen}=login,network=networkOf(req,addressHeader),near=isNear(login,network);
-  const answer=()=>({desk:screen.desk,done:login.done,near,...(!login.done&&network&&login.network&&network!==login.network?{far:true}:{})});
-  if(path==='/api/scan/login/state')return answer();
+  if(path==='/api/scan/login/state')return {done:login.done};
   usable(login);
-  if(path==='/api/scan/login/options')return challenge(login,body.operation==='register'?{operation:'register',createAccount:true}:{operation:body.operation});
+  if(path==='/api/scan/login/options')return challenge(login);
   if(path!=='/api/scan/login/verify')stop(404,'Not found.');
   await check(login,{requestId:body.requestId,response:body.response});
-  return answer();
+  return {done:true};
  }
  const cleanup=setInterval(sweep,5000);cleanup.unref();
  return {
@@ -249,13 +252,33 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
      const entries=listeners.get(screen.key)||new Set();listeners.set(screen.key,entries);entries.add(res);const beat=setInterval(()=>res.write(': keepalive\n\n'),25000);beat.unref();
      res.once('close',()=>{clearInterval(beat);entries.delete(res);if(!entries.size&&listeners.get(screen.key)===entries)listeners.delete(screen.key);});return true;
     }
-    ownPage();if(req.headers['x-demo-csrf']!==screen.csrf)stop(403,'Reload this page.');const body=await readBody(req,path==='/api/scan/signed'?65536:4096);
+    ownPage();if(req.headers['x-demo-csrf']!==screen.csrf)stop(403,'Reload this page.');const body=await readBody(req,['/api/scan/signed','/api/scan/passkey/verify'].includes(path)?65536:4096);
     if(path==='/api/scan/restart'){
      // Start again: the answer is deleted now, and every QR code of this screen ends.
      const {amount}=wireDetails(kind==='wire'?body.amount??screen.amount:undefined);
-     clear(screen,true);screen.message='';if(kind==='tv'&&typeof body.name==='string'&&/^[A-Za-z0-9 .,'-]{1,40}$/.test(body.name.trim()))screen.desk=body.name.trim();
+     clear(screen,true);screen.message='';
      if(kind==='wire'){screen.asked=new Map();screen.amount=amount;}if(kind==='schwab')screen.code=newCode(screen.code);
      publish(screen);return json(200,view(screen));
+    }
+    if(kind==='tv'&&path.startsWith('/api/scan/passkey/')){
+     const owner='page '+screen.key,mine=passkeyOf(screen);
+     if(path==='/api/scan/passkey/delete'){
+      if(mine){const {account}=mine;forget(account);screen.account=null;for(const other of screens.values())if(other.result?.account===account){clear(other,true);publish(other);}}
+      publish(screen);return json(200,view(screen));
+     }
+     if(mine)stop(409,'This page has a passkey already.');
+     if(path==='/api/scan/passkey/options'){
+      // One open registration for each page, so that no page can fill the list of challenges that all share.
+      if(!(screen.registering?.ends>now())){const {requestId,options}=await passkeys.options({operation:'register',createAccount:true},owner,null);screen.registering={ends:now()+4*minute,given:{requestId,options:{...options,user:{...options.user,name:'Viewer',displayName:'Viewer'}}}};}
+      return json(200,screen.registering.given);
+     }
+     if(path==='/api/scan/passkey/verify'){
+      screen.registering=null;const {account}=await verified({requestId:body.requestId,response:body.response},owner);
+      // Another tab of this browser may have been faster, or the screen is gone.
+      if(passkeyOf(screen)||screens.get(screen.key)!==screen){forget(account);stop(409,'This page has a passkey already.');}
+      // A request that a phone has open was made without it.
+      screen.account=account;publish(screen);return json(200,view(screen));
+     }
     }
     // The same wire, signed in the browser: an AuthZ 2.0 request for the Passli extension.
     if(kind==='wire'&&path==='/api/scan/ask'){

@@ -15,14 +15,14 @@
     "packages/identity-protocol/rp-verifier.node.mjs": "53a069724d6272726cc48cb8d4ffedb755a0c48d415cfefd8278ab08c7496305",
     "packages/identity-protocol/schema.mjs": "14f39c76475ad669f2bffacf5f16be2da044a2c106a11300c619948ee894adec",
     "packages/identity-protocol/signer-policy.mjs": "6e32fda72e1ecb628d77f6ab2e97f542aacb46040c16da9dd6455a1eda7870e4",
-    "packages/scan-request-company.mjs": "a6916ab111826f1379b84cfab260c401a8bb73b014e2deb314871a8e1425db84",
+    "packages/scan-request-company.mjs": "506d7c9ae5bf0d692714d9f42085beb2f878d92c12a56b4919af0609016e1e2b",
     "scripts/fedcm/native-rp-configuration.mjs": "6051be2fdd5ef39bda4d40b9fe8442e1fcd1731d5f09d46dad321ba3324a0ba5",
     "scripts/fedcm/native-rp-http.mjs": "652f0e2bfac47b33dfc868d480c0dcc421aae37bf98cd2fd3ed32eae9156b5b0",
     "scripts/fedcm/native-rp-ledger.mjs": "0ad66b3fd498ae8a579af33644012fae5f1d640607a0ea6fa46b165413ac3bd4",
     "scripts/fedcm/native-rp-operations.mjs": "a9289d86ada71c2b9f3183636061abf66ec9e5b0f2711f73e35aa23269d90059",
     "scripts/fedcm/native-rp-policy.mjs": "9f02da54a56a7da3bc57a43d5ea89283bc4a39255a15035554ca88d8dc934d85",
     "scripts/fedcm/native-rp-timing.mjs": "7e92d44632c0f70a5b7865ab5bc562ebb85334280a428c0abe010d1fd32e2d17",
-    "scripts/fedcm/rp-passkey-ceremony.mjs": "7c2ab995054a413bf860536557ccb1dfc075677fd564a7eaed6cf644f90563b3",
+    "scripts/fedcm/rp-passkey-ceremony.mjs": "4770d32dd85f4b7f4b1519752c724d914ce5fec0491e1b8e3284c83ce9a60243",
     "scripts/fedcm/rp-passkeys.mjs": "f6c8e06e6b39e3a1fc72fdd73753d24eba4c5d69e20812d0b24eff06863508ac"
   }
 }

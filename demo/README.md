@@ -265,7 +265,7 @@ Run `node --test demo/test/*.test.mjs` from the repository root.
 
 ## Hotel check-in and TV login by QR code (0.1.51)
 
-`/hotel/` (Quillmere Hotel) and `/tv/` (Ploverbox TV) use one kind of request: the screen
+`/hotel/` (Quillmere Hotel) and `/tv/` (TV Demo) use one kind of request: the screen
 shows a QR code, the phone's camera opens it in Passli, and the request lists what is asked
 for. The format is in skirsch/passli, `docs/specs/identity/scan_request.md`.
 
@@ -279,15 +279,30 @@ for. The format is in skirsch/passli, `docs/specs/identity/scan_request.md`.
   link `https://passli.app/s#...` can take its place when iPhones know that it belongs to Passli.
 - **Simulated:** the card processor with its token (it bills nothing and refuses more than the
   limit), and the ID with its issuer.
-- **TV:** one scan, one approval in the Passli app, and the TV is logged in, also the first time:
-  the same approval makes the passkey and the account. When the account was deleted, the same
-  passkey gets a new one. `/tv/login/` is for a phone that can't do this in the app.
+- **TV:** the page has its own small account, for the browser that shows it: "Create a passkey"
+  makes it with an ordinary WebAuthn registration, "Delete the passkey" deletes it and tells
+  the password manager with `PublicKeyCredential.signalUnknownCredential`, where the browser has
+  that. A scan logs in with that passkey and never makes one. `/tv/login/` is for a phone that
+  can't log in inside the app.
 - `DEMO_ADDRESS_HEADER` names the header in which the web server in front gives the visitor's
   address, for example `X-Real-IP`. Set it only if that server always overwrites the header.
-  Without it, the phone always warns about somebody else's screen.
-  Before setting it, open the demo from two networks and check that they differ, and that a
-  header sent by a visitor is overwritten. Behind a CDN the header must carry the visitor's
-  address, not the CDN's: otherwise strangers count as one network.
+  Without it, networks are unknown, and a TV login never shows "This TV is not on your network."
+  Behind a CDN the header must carry the visitor's address, not the CDN's: otherwise strangers
+  count as one network, or one home as two. Check it after setting it, from the `demo` folder:
+  1. In the web server's settings, see that it always overwrites the header for the demo.
+  2. Same network: `node scripts/check-networks.mjs https://demo.passli.app` says `same`.
+     `unknown` means that the header isn't set or isn't named right, or that this computer
+     changed between IPv4 and IPv6 during the check: then run it again.
+  3. Two networks: `node scripts/check-networks.mjs https://demo.passli.app --tv` prints a
+     command. Run it within a minute on a computer elsewhere. It says `different`. If it says
+     `unknown`, one of them has an IPv6 address and the other an IPv4 one: those can't be
+     compared, so try another computer.
+  4. A visitor's own header counts for nothing: step 2 with `--forge X-Real-IP`, or the name of
+     your header, still says `same`.
+  5. With an iPhone: scan `/tv/` once on the same Wi-Fi, where no line about the network shows,
+     and once with the phone's Wi-Fi off: "This TV is not on your network."
+
+  A phone with a VPN or iCloud Private Relay is on another network by its address, also at home.
 - Everything is only in memory and deleted after 30 minutes at most. A card number is never
   stored, only its last 4 digits. A license number is never sent.
 - On a local address a phone can't answer. `test/scan.test.mjs` plays the phone.
