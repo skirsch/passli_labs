@@ -265,7 +265,7 @@ Run `node --test demo/test/*.test.mjs` from the repository root.
 
 ## Hotel check-in and TV login by QR code (0.1.51)
 
-`/hotel/` (Quillmere Hotel) and `/tv/` (Ploverbox TV) use one kind of request: the screen
+`/hotel/` (Quillmere Hotel) and `/tv/` (TV Demo) use one kind of request: the screen
 shows a QR code, the phone's camera opens it in Passli, and the request lists what is asked
 for. The format is in skirsch/passli, `docs/specs/identity/scan_request.md`.
 
@@ -279,12 +279,14 @@ for. The format is in skirsch/passli, `docs/specs/identity/scan_request.md`.
   link `https://passli.app/s#...` can take its place when iPhones know that it belongs to Passli.
 - **Simulated:** the card processor with its token (it bills nothing and refuses more than the
   limit), and the ID with its issuer.
-- **TV:** one scan, one approval in the Passli app, and the TV is logged in, also the first time:
-  the same approval makes the passkey and the account. When the account was deleted, the same
-  passkey gets a new one. `/tv/login/` is for a phone that can't do this in the app.
+- **TV:** the page has its own small account, for the browser that shows it: "Create a passkey"
+  makes it with an ordinary WebAuthn registration, "Delete the passkey" deletes it and tells
+  the password manager with `PublicKeyCredential.signalUnknownCredential`, where the browser has
+  that. A scan logs in with that passkey and never makes one. `/tv/login/` is for a phone that
+  can't log in inside the app.
 - `DEMO_ADDRESS_HEADER` names the header in which the web server in front gives the visitor's
   address, for example `X-Real-IP`. Set it only if that server always overwrites the header.
-  Without it, the phone always warns about somebody else's screen.
+  Without it, every phone counts as one on another network, which the hotel's request warns of.
   Before setting it, open the demo from two networks and check that they differ, and that a
   header sent by a visitor is overwritten. Behind a CDN the header must carry the visitor's
   address, not the CDN's: otherwise strangers count as one network.

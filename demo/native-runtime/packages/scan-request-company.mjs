@@ -78,7 +78,7 @@ export function checkScanSignature(input){
  * All of a company's side but its own decisions. `start(want)` gives the QR code's link and the
  * ticket; `phone(path, body, caller)` answers the phone's calls to /.well-known/passli-request/...
  *
- * want: {company, desk, purpose, about?, notice?, asks, onOpen?, onAnswer?, onPasskey?, onAccount?, onLogin?, onEnd?}, or a
+ * want: {company, desk, purpose, about?, notice?, asks, onOpen?, onAnswer?, onPasskey?, onLogin?, onEnd?}, or a
  * function that gives it when a phone opens the code. onAnswer gets {answers, signature} after
  * the signature was checked. The phone hears "done" only when it has finished; when it throws, the
  * phone may answer again, and an error with `plain: true` has a message for the user. onEnd is
@@ -91,16 +91,7 @@ export function checkScanSignature(input){
  * instead, for the user to type on the screen. It protects against somebody who sends the user the
  * QR code of their own screen, to get it logged in as the user. It is off unless the site gives one. We recommend it
  * where a login opens money or private records, such as at a bank or a clinic.
- *
- * With onAccount the first login works the same way. onAccount(caller) gives the site's own WebAuthn
- * registration options (PublicKeyCredentialCreationOptionsJSON) with a new account's user ID, and
- * onLogin also gets `registration`, the browser's RegistrationResponseJSON. For a passkey that the
- * site doesn't know, it checks the registration, makes the account with the key in it, and then
- * checks the login with that key. Use the credential ID that the check of the registration gives, and
- * refuse it if it isn't the ID in `credential`. A site that knows the passkey ignores the registration. The
- * passkey can be an older one, of an account that was deleted: its userHandle is then not the new
- * user ID. Keep it with the key for later logins, and never look up an account by it. A site whose
- * onPasskey gives `allow` is not asked for an account.
+ * A request for a login never makes an account or a passkey: that is for the site's own page.
  * `caller` is what the server passes to `phone`, such as the network that the phone is on.
  */
 export function createScanDesk({host,timeKeys,now=Date.now,showFor=75000,answerIn=300000,maxTickets=5000}){
@@ -124,22 +115,8 @@ export function createScanDesk({host,timeKeys,now=Date.now,showFor=75000,answerI
  const failed=(error,message)=>{if(error?.plain)return reply(400,{error:error.message});console.error('Scan request:',error?.message);return reply(503,{error:message});};
  const part=(value,max)=>typeof value==='string'&&value.length<=max&&/^[A-Za-z0-9_-]+$/.test(value);
  async function phone(path,body,caller){
-  sweep();const match=/^\/\.well-known\/passli-request\/([A-Za-z0-9_-]{16})(?:\/(answer|decline|passkey|login|account|register))?$/.exec(path),ticket=match&&tickets.get(match[1]),action=match?.[2];
+  sweep();const match=/^\/\.well-known\/passli-request\/([A-Za-z0-9_-]{16})(?:\/(answer|decline|passkey|login))?$/.exec(path),ticket=match&&tickets.get(match[1]),action=match?.[2];
   if(!ticket)return reply(410,{error:'This QR code ended.'});
-  if(action==='account'||action==='register'){
-   // The phone's app asks here, and its native code holds the claim. The text is as good: only the
-   // phone that opened the code has it, and its nonce can't be guessed.
-   if(!ticket.text||!loginOnly(ticket)||['onAccount','onPasskey','onLogin'].some(name=>typeof ticket.want[name]!=='function'))return reply(404,{error:'Make an account on the login page.'});
-   if(typeof body?.request_hash!=='string'||!same(body.request_hash,scanRequestHash(ticket.text)))return reply(409,{error:'Another phone opened this QR code.'});
-   if(ticket.used||ticket.busy)return reply(409,{error:'This request was answered.'});
-   if(action==='account'){
-    ticket.accounts=(ticket.accounts??0)+1;if(ticket.accounts>20)return reply(429,{error:'Too many tries. Scan the code on the screen again.'});
-    try{return reply(200,await ticket.want.onAccount(caller));}catch(error){console.error('Scan request:',error?.message);return reply(503,{error:'The account could not be prepared. Try again.'});}
-   }
-   const {id,clientDataJSON,attestationObject}=body.credential??{};
-   if(!part(id,1366)||!part(clientDataJSON,8192)||!part(attestationObject,8192))return reply(400,{error:'This passkey could not be read.'});
-   ticket.registration={id,rawId:id,type:'public-key',clientExtensionResults:{},response:{clientDataJSON,attestationObject,transports:['internal']}};return reply(200);
-  }
   if(typeof body?.claim!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(body.claim))return reply(400,{error:'This request has an unknown form.'});
   if(ticket.claim&&!same(ticket.claim,body.claim))return reply(409,{error:'Another phone opened this QR code.'});
   if(!action){
@@ -156,10 +133,10 @@ export function createScanDesk({host,timeKeys,now=Date.now,showFor=75000,answerI
    if(ticket.used||ticket.busy)return reply(409,{error:'This request was answered.'});
    if(action==='passkey'){ticket.challenges=(ticket.challenges??0)+1;if(ticket.challenges>20)return reply(429,{error:'Too many tries. Scan the code on the screen again.'});}
    if(action==='passkey')try{return reply(200,await ticket.want.onPasskey(caller));}catch(error){return failed(error,'The login could not start. Try again.');}
-   const {id,...response}=body.credential??{},registration=ticket.registration?.id===id?ticket.registration:undefined;
+   const {id,...response}=body.credential??{};
    if(!part(id,1366)||Object.keys(response).sort().join()!=='authenticatorData,clientDataJSON,signature,userHandle'||!Object.values(response).every(value=>part(value,4096)))return reply(400,{error:'This passkey answer could not be read.'});
-   ticket.busy=true;ticket.registration=null;
-   try{const number=(await ticket.want.onLogin({credential:{id,rawId:id,type:'public-key',clientExtensionResults:{},response},...(registration?{registration}:{}),caller}))?.number;ticket.used=true;return reply(200,number===undefined?{done:true}:{number});}
+   ticket.busy=true;
+   try{const number=(await ticket.want.onLogin({credential:{id,rawId:id,type:'public-key',clientExtensionResults:{},response},caller}))?.number;ticket.used=true;return reply(200,number===undefined?{done:true}:{number});}
    catch(error){return failed(error,'The login could not be checked now. Try again.');}
    finally{ticket.busy=false;}
   }
