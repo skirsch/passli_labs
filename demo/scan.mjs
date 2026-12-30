@@ -1,4 +1,4 @@
-import {createHash,createPublicKey,generateKeyPairSync,randomBytes,randomInt,sign,timingSafeEqual,verify} from 'node:crypto';
+import {createHash,createPublicKey,generateKeyPairSync,randomBytes,sign,verify} from 'node:crypto';
 import {isIPv4,isIPv6} from 'node:net';
 import {qrSvg} from './qr.mjs';
 import {createScanDesk,newScanKey,openScanCard,passliTimeKeys} from './native-runtime/packages/scan-request-company.mjs';
@@ -22,7 +22,6 @@ export const hotelTerms=`These are the terms of a made-up hotel. They bind nobod
 4. The room is non-smoking. Cleaning after smoking costs $250.
 5. It is quiet in the hotel from 22:00 to 7:00.`;
 const id=(bytes=32)=>randomBytes(bytes).toString('base64url'),digest=value=>createHash('sha256').update(value).digest(),token=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value);
-const same=(a,b)=>timingSafeEqual(digest(a),digest(b));
 const stop=(status,message)=>{throw Object.assign(Error(message),{status,plain:true});};
 const readBody=async(req,max)=>{let text='';for await(const part of req){text+=part;if(Buffer.byteLength(text)>max)stop(413,'Request too large.');}let value;try{value=JSON.parse(text||'{}');}catch{stop(400,'This is not JSON.');}return value&&typeof value==='object'&&!Array.isArray(value)?value:stop(400,'This is not JSON.');};
 
@@ -84,7 +83,7 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
  // A local preview has no address that a phone can open. Its QR code names the public one.
  const secure=origin.startsWith('https:'),host=secure?new URL(origin).host:'demo.passli.app',cookieName=(secure?'__Host-':'')+'passli-demo-screen';
  const screens=new Map(),logins=new Map(),accounts=new Map(),keys=new Map(),listeners=new Map(),desk=createScanDesk({host,timeKeys,now}),processor=createDemoProcessor({now}),issuer=createDemoIssuer();
- const cookieOf=(req,name)=>req.headers.cookie?.split(';').map(part=>part.trim()).find(part=>part.startsWith(name+'='))?.slice(name.length+1),cookie=req=>cookieOf(req,cookieName),holderName=(secure?'__Host-':'')+'passli-demo-login';
+ const cookie=req=>req.headers.cookie?.split(';').map(part=>part.trim()).find(part=>part.startsWith(cookieName+'='))?.slice(cookieName.length+1);
  /** Ends every QR code and open request of a screen, and with `all` what it received. */
  function clear(screen,all=false){
   for(const code of [screen.shown,screen.before,screen.open])code?.end();screen.shown=screen.before=screen.open=null;if(screen.login)logins.delete(screen.login.secret);screen.login=null;
@@ -94,11 +93,7 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
  function sweep(){
   const at=now();desk.sweep();processor.sweep();
   for(const screen of screens.values()){if(screen.ends<=at)drop(screen);else if(screen.result&&screen.result.ends<=at){clear(screen,true);publish(screen);}}
-  for(const login of logins.values())if(login.ends<=at){
-   logins.delete(login.secret);
-   // The number was not typed in time: the library ends only a request without an answer.
-   const {screen}=login;if(screen.login===login&&login.number){clear(screen);screen.message='That request ended without an answer.';publish(screen);}
-  }
+  for(const login of logins.values())if(login.ends<=at)logins.delete(login.secret);
   for(const account of accounts.values())if(account.ends<=at){accounts.delete(account.id);for(const [key,value] of keys)if(value.account===account.id)keys.delete(key);}
  }
  function screenFor(req,res,kind){
@@ -121,12 +116,24 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
   if(screen.kind==='tv'){
    // The login page opens with a secret, not with the ticket on the screen. Whoever opened the
    // code has it, and that may be somebody who then sends the page on to another person.
-   const login={secret:id(),screen,ends:now()+5*minute,network:code().network,challenges:0,number:null,account:null,done:false};screen.login=login;logins.set(login.secret,login);
-   return {...both,company:'Ploverbox TV',purpose:'Log in to Ploverbox TV',about:'On the TV named '+screen.desk,notice:'This is a demo. Your account is deleted after 30 minutes.',asks:[{kind:'login',url:'https://'+host+'/tv/login/#'+login.secret}],
+   const login={secret:id(),screen,ends:now()+5*minute,network:code().network,challenges:0,account:null,done:false};screen.login=login;logins.set(login.secret,login);
+   return {...both,company:'Ploverbox TV',purpose:'Log in to Ploverbox TV',about:'On the TV named '+screen.desk,notice:'This is a demo. Your account is deleted after 30 minutes. Its passkey stays in Passli, for the next time.',asks:[{kind:'login',url:'https://'+host+'/tv/login/#'+login.secret}],
     // A phone that can log in inside Passli does it here, without the page. `caller` is its network.
     async onPasskey(caller){usable(login);const {requestId,options}=await challenge(login,{operation:'login'});login.request=requestId;return {challenge:options.challenge,rp_id:options.rpId,same_network:isNear(login,caller)};},
-    // The number goes only to the phone that used the passkey, in this one reply.
-    async onLogin({credential,caller}){usable(login);const requestId=login.request;login.request=null;await check(login,{requestId,response:credential},caller);return login.done?undefined:{number:login.number};}};
+    // The first time, or when the account was deleted: what the phone needs to make one.
+    async onAccount(){usable(login);const {requestId,options}=await challenge(login,{operation:'register',createAccount:true});login.newAccount=requestId;return {...options,user:{...options.user,name:'Ploverbox viewer',displayName:'Ploverbox viewer'}};},
+    // A passkey logs in. One without an account gets a new account first.
+    async onLogin({credential,registration}){
+     usable(login);const requestId=login.request,fresh=login.newAccount;login.request=login.newAccount=null;let made=null;
+     const forget=()=>{if(made){accounts.delete(made);for(const [key,value] of keys)if(value.account===made)keys.delete(key);}};
+     if(!keys.has(credential.id)&&registration&&fresh){
+      made=(await verified({requestId:fresh,response:registration},login)).account;const key=keys.get(credential.id);
+      if(key?.account!==made){forget();stop(400,'The passkey could not be checked. Try again.');}
+      // A passkey from before keeps its own user handle. It says nothing about whose account this is.
+      keys.set(credential.id,{...key,userHandle:credential.response.userHandle});
+     }
+     try{await check(login,{requestId,response:credential});}catch(error){forget();throw error;}
+    }};
   }
   return {...both,company:'Quillmere Hotel',purpose:'Check in',about:'Reservation QM-2041, two nights',notice:'This is a demo. Everything is deleted within 30 minutes. No card is billed. The card number is never stored, only its last 4 digits.',
    asks:[...hotelItems,{kind:'card',required:true,for:'your stay and extras',limit:{amount:'600.00',currency:'USD'},until:new Date(now()+14*86400000).toISOString().slice(0,10),processor:{name:processor.name,key:processor.publicKey}},
@@ -149,7 +156,7 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
  // The screen itself learns only that it is done and a first name.
  function view(screen){
   const code=shownCode(screen),{result}=screen;
-  return {kind:screen.kind,csrf:screen.csrf,mode,desk:screen.desk,message:screen.message,state:result?'done':screen.login?.number?'number':screen.open?'opened':'waiting',...(code?{qr:'/api/scan/qr?ticket='+code.ticket,turnsIn:Math.max(0,code.at+turn-now())}:{}),...(result?{firstName:result.firstName,...(result.room?{room:result.room}:{})}:{})};
+  return {kind:screen.kind,csrf:screen.csrf,mode,desk:screen.desk,message:screen.message,state:result?'done':screen.open?'opened':'waiting',...(code?{qr:'/api/scan/qr?ticket='+code.ticket,turnsIn:Math.max(0,code.at+turn-now())}:{}),...(result?{firstName:result.firstName,...(result.room?{room:result.room}:{})}:{})};
  }
  function publish(screen){for(const res of listeners.get(screen.key)||[])if(screens.has(screen.key))res.write('data: '+JSON.stringify(view(screen))+'\n\n');else res.end();}
  const passkeys=createRPPasskeys({origin,name:'Ploverbox TV',algorithms:ordinaryPasskeyAlgorithms,now,ledger:{
@@ -160,39 +167,32 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
    return {account};
   },
  }});
- function loggedIn(login){const {screen}=login;login.done=true;login.number=null;screen.open?.end();screen.open=null;screen.login=null;screen.result={firstName:'',ends:Math.min(now()+keep,accounts.get(login.account)?.ends??0)};publish(screen);}
+ function loggedIn(login){const {screen}=login;login.done=true;screen.open?.end();screen.open=null;screen.login=null;screen.result={firstName:'',ends:Math.min(now()+keep,accounts.get(login.account)?.ends??0)};publish(screen);}
  const isNear=(login,network)=>!!network&&network===login.network&&network===login.screen.network;
  function usable(login){
   if(logins.get(login.secret)!==login||login.ends<=now())stop(410,'This login ended. Scan the QR code on the TV again.');
-  if(login.done||login.number||login.wrong)stop(409,'This passkey was used already. Look at the TV.');
+  if(login.done)stop(409,'This passkey was used already. Look at the TV.');
  }
  async function challenge(login,options){if(++login.challenges>maxChallenges)stop(429,'Too many tries. Scan the QR code on the TV again.');return passkeys.options(options,login.secret,null);}
- // Checks the passkey. On the TV's own network nothing more is asked. From anywhere else, the person
- // must have the TV in hand: somebody who only sent them a picture of its QR code can't type the number.
- async function check(login,answer,network){
-  let done;try{done=await passkeys.verify(answer,login.secret,null);}
+ async function verified(answer,login){
+  try{return await passkeys.verify(answer,login.secret,null);}
   catch(error){if(error.plain)throw error;stop(400,error.code==='PASSKEY_NOT_REGISTERED'?'No Ploverbox account has this passkey. Accounts of this demo last 30 minutes. Create a new one.':'The passkey could not be checked. Try again.');}
-  usable(login);login.account=done.account;
-  if(isNear(login,network))loggedIn(login);else{login.number=String(randomInt(0,10000)).padStart(4,'0');publish(login.screen);}
  }
- async function loginCall(req,res,path,body){
+ // One scan and one passkey: nothing more is asked, on any network.
+ async function check(login,answer){
+  const done=await verified(answer,login);usable(login);login.account=done.account;loggedIn(login);
+ }
+ async function loginCall(req,path,body){
   if(!token(body.login))stop(400,'This link is not complete. Scan the QR code on the TV again.');
   const login=logins.get(body.login);if(!login||login.ends<=now())stop(410,'This login ended. Scan the QR code on the TV again.');
   const {screen}=login,network=networkOf(req,addressHeader),near=isNear(login,network);
-  // The number is only for the browser that used the passkey. The secret alone must not get it:
-  // an attacker who opened the code of their own screen has the secret too.
-  const held=cookieOf(req,holderName),mine=!!login.holder&&token(held)&&same(held,login.holder);
-  const answer=(own=mine)=>({desk:screen.desk,done:login.done,near,...(login.wrong?{wrong:true}:login.number?own?{number:login.number}:{used:true}:network&&login.network&&network!==login.network?{far:true}:{})});
+  const answer=()=>({desk:screen.desk,done:login.done,near,...(!login.done&&network&&login.network&&network!==login.network?{far:true}:{})});
   if(path==='/api/scan/login/state')return answer();
   usable(login);
   if(path==='/api/scan/login/options')return challenge(login,body.operation==='register'?{operation:'register',createAccount:true}:{operation:body.operation});
   if(path!=='/api/scan/login/verify')stop(404,'Not found.');
-  await check(login,{requestId:body.requestId,response:body.response},network);
-  if(login.number){
-   login.holder=id();
-   res.setHeader('Set-Cookie',holderName+'='+login.holder+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=600'+(secure?'; Secure':''));
-  }
-  return answer(true);
+  await check(login,{requestId:body.requestId,response:body.response});
+  return answer();
  }
  const cleanup=setInterval(sweep,5000);cleanup.unref();
  return {
@@ -210,7 +210,7 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
     sweep();
     if(phone){if(req.method!=='POST')return json(405,{error:'Method not allowed.'});const {status,body}=await desk.phone(path,await readBody(req,65536),networkOf(req,addressHeader));return send(status,body);}
     const url=new URL(req.url,origin),ownPage=()=>{if(req.method!=='POST')stop(405,'Method not allowed.');if(req.headers.origin!==origin)stop(403,'Open this page again.');};
-    if(path.startsWith('/api/scan/login/')){ownPage();return json(200,await loginCall(req,res,path,await readBody(req,32768)));}
+    if(path.startsWith('/api/scan/login/')){ownPage();return json(200,await loginCall(req,path,await readBody(req,32768)));}
     const kind=url.searchParams.get('demo')==='tv'?'tv':'hotel';
     if(req.method==='GET'&&path==='/api/scan/qr'){
      const value=cookie(req),own=token(value)?['hotel','tv'].map(name=>screens.get(digest(value).toString('hex')+name)):[],code=own.flatMap(screen=>[screen?.shown,screen?.before]).find(each=>each&&each.ticket===url.searchParams.get('ticket'));
@@ -231,12 +231,6 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
      // Start again: the answer is deleted now, and every QR code of this screen ends.
      clear(screen,true);screen.message='';if(kind==='tv'&&typeof body.name==='string'&&/^[A-Za-z0-9 .,'-]{1,40}$/.test(body.name.trim()))screen.desk=body.name.trim();
      publish(screen);return json(200,view(screen));
-    }
-    if(path==='/api/scan/number'){
-     const {login}=screen;if(!login?.number)stop(410,'That login ended.');
-     // One try: whoever guesses starts again with a new scan.
-     if(typeof body.number==='string'&&body.number===login.number)loggedIn(login);else{login.wrong=true;login.number=null;screen.login=null;clear(screen);screen.message='That was not the number on the phone. Scan again.';publish(screen);}
-     return json(200,view(screen));
     }
     if(path==='/api/scan/bill'){
      const {card}=screen.result?.office??{},bill={stay:['Two nights and tax',42336],extras:['Extras',25000]}[body.what];if(!card||!bill)stop(410,'There is nothing to bill.');

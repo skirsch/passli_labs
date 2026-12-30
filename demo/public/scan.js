@@ -9,8 +9,7 @@ function render(){
  const again=label=>`<button class="secondary" data-action="restart">${label}</button>`;
  if(state.state==='done')root.innerHTML=hotel?`<h1>Checked in, room ${escape(state.room)}</h1><p>Welcome, ${escape(state.firstName)}. Take your key below.</p>${again('Start again and delete my information')}`
   :`<h1>What will you watch?</h1><p>${escape(state.desk)} is logged in.</p><div class="preview-shelf"><div class="poster">NORTH OF HERE</div><div class="poster">THE LAST ORBIT</div><div class="poster">DEEP WATER</div></div>${again('Log out')}`;
- else if(state.state==='number')root.innerHTML=`<h1>Enter the number on your phone</h1><p>Your phone is not on this TV’s network, so the TV asks once.</p><form id="number" class="tv-name"><input inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" aria-label="Number on your phone" required autofocus><button type="submit">Log in</button></form>${again('Start again')}`;
- else if(state.state==='opened')root.innerHTML=`<h1>Look at your phone</h1><p>${hotel?'Your phone has the request. Approve it there.':'Your phone has the request. Log in there.'}</p><p class="quiet">Not your phone? Start again.</p>${again('Start again')}`;
+ else if(state.state==='opened')root.innerHTML=`<h1>Look at your phone</h1><p>${hotel?'Your phone has the request. Approve it there.':'Your phone has the request. Approve it there with Face ID.'}</p><p class="quiet">Not your phone? Start again.</p>${again('Start again')}`;
  else root.innerHTML=hotel?`<h1>Scan to check in</h1><dl class="stay"><div><dt>Reservation</dt><dd>QM-2041</dd></div><div><dt>Stay</dt><dd>Friday to Sunday, two nights</dd></div><div><dt>Screen</dt><dd>${escape(state.desk)}</dd></div></dl>${qr('QR code to check in with Passli')}`
   :`<h1>Scan to log in</h1>${qr('QR code to log in with Passli')}<label for="tv-name">TV name</label><div class="tv-name"><input id="tv-name" maxlength="40" value="${escape(state.desk)}"><button class="secondary" data-action="restart">Rename</button></div>`;
  if(state.message&&state.state==='waiting')root.insertAdjacentHTML('beforeend',`<p role="status">${escape(state.message)}</p>`);
@@ -34,7 +33,6 @@ async function post(path,body){
  try{const response=await fetch(api(path),{method:'POST',headers:{'Content-Type':'application/json','X-Demo-CSRF':state.csrf},body:JSON.stringify(body)}),answer=await response.json();if(!response.ok)throw Error(answer.error);busy=false;await show(answer);}catch(caught){error=caught.message;}finally{busy=false;render();}
 }
 root.addEventListener('click',event=>{if(!event.target.closest('[data-action]'))return;const name=document.querySelector('#tv-name')?.value;void post('restart',name?{name}:{});});
-root.addEventListener('submit',event=>{event.preventDefault();void post('number',{number:event.target.querySelector('input').value});});
 // The head office bills the token. The demo's card processor says yes or no; no card is billed.
 office?.addEventListener('click',async event=>{
  const what=event.target.closest('[data-bill]')?.dataset.bill;if(!what)return;event.target.disabled=true;

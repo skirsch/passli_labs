@@ -317,12 +317,12 @@ for. The format is in skirsch/passli, `docs/specs/identity/scan_request.md`.
   link `https://passli.app/s#...` can take its place when iPhones know that it belongs to Passli.
 - **Simulated:** the card processor with its token (it bills nothing and refuses more than the
   limit), and the ID with its issuer.
-- **TV:** a login with the site's own passkey at `/tv/login/`. On the TV's own network that is
-  all. From elsewhere the phone shows a four-digit number to type on the TV, with one try. Only the browser
-  that used the passkey gets the number.
+- **TV:** one scan, one approval in the Passli app, and the TV is logged in, also the first time:
+  the same approval makes the passkey and the account. When the account was deleted, the same
+  passkey gets a new one. `/tv/login/` is for a phone that can't do this in the app.
 - `DEMO_ADDRESS_HEADER` names the header in which the web server in front gives the visitor's
   address, for example `X-Real-IP`. Set it only if that server always overwrites the header.
-  Without it, the TV always asks for the number.
+  Without it, the phone always warns about somebody else's screen.
   Before setting it, open the demo from two networks and check that they differ, and that a
   header sent by a visitor is overwritten. Behind a CDN the header must carry the visitor's
   address, not the CDN's: otherwise strangers count as one network.

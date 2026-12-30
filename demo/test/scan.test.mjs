@@ -103,7 +103,7 @@ function passkey(){
  const pair=generateKeyPairSync('ec',{namedCurve:'P-256'}),jwk=pair.publicKey.export({format:'jwk'}),id=randomBytes(16);let handle,count=0;
  const client=(type,challenge)=>Buffer.from(JSON.stringify({type,challenge,origin,crossOrigin:false})),data=(flags,rest=Buffer.alloc(0))=>{const counter=Buffer.alloc(4);counter.writeUInt32BE(++count);return Buffer.concat([sha('demo.passli.app'),Buffer.from([flags]),counter,rest]);};
  return {
-  create(options){handle=options.user.id;const cose=Buffer.concat([Buffer.from('a5010203262001215820','hex'),Buffer.from(jwk.x,'base64url'),Buffer.from('225820','hex'),Buffer.from(jwk.y,'base64url')]),auth=data(0x45,Buffer.concat([Buffer.alloc(16),Buffer.from([0,16]),id,cose]));
+  create(options){handle??=options.user.id;const cose=Buffer.concat([Buffer.from('a5010203262001215820','hex'),Buffer.from(jwk.x,'base64url'),Buffer.from('225820','hex'),Buffer.from(jwk.y,'base64url')]),auth=data(0x45,Buffer.concat([Buffer.alloc(16),Buffer.from([0,16]),id,cose]));
    return {id:b64(id),rawId:b64(id),type:'public-key',clientExtensionResults:{},response:{clientDataJSON:b64(client('webauthn.create',options.challenge)),transports:['internal'],attestationObject:b64(Buffer.concat([Buffer.from('a363666d74646e6f6e656761747453746d74a068617574684461746158','hex'),Buffer.from([auth.length]),auth]))}};},
   get(options){const auth=data(0x05),json=client('webauthn.get',options.challenge);return {id:b64(id),rawId:b64(id),type:'public-key',clientExtensionResults:{},response:{clientDataJSON:b64(json),authenticatorData:b64(auth),signature:b64(sign('sha256',Buffer.concat([auth,sha(json)]),pair.privateKey)),userHandle:handle}};},
  };
@@ -129,23 +129,9 @@ async function passkeyLogin(f,tv,mine,operation,at){
  const {text}=await f.newPhone().ask(f.ticketOf(await tv.state())),login=new URL(JSON.parse(text).asks[0].url).hash.slice(1),{data}=await f.login('options',{login,operation},{at});
  return {login,...await f.login('verify',{login,requestId:data.requestId,response:operation==='register'?mine.create(data.options):mine.get(data.options)},{at})};
 }
-test('from another network the TV asks for the number on the phone, once',async t=>{
- const f=await fixture(t),tv=f.screen('tv'),mine=passkey(),far='198.51.100.9';
- let done=await passkeyLogin(f,tv,mine,'register',far);assert.equal(done.data.done,false);assert.match(done.data.number,/^[0-9]{4}$/);let state=await tv.state();assert.equal(state.state,'number');assert.ok(!JSON.stringify(state).includes(done.data.number+'"'),'the TV does not show it');
- const held=done.headers.get('set-cookie');assert.match(held,/HttpOnly; SameSite=Strict/);assert.equal((await f.login('state',{login:done.login},{held:held.split(';')[0]})).data.number,done.data.number,'the page can be opened again');
- for(const other of ['',held.split('=')[0]+'='+b64(randomBytes(32))]){const seen=await f.login('state',{login:done.login},{held:other});assert.equal(seen.data.used,true);assert.ok(!seen.text.includes(done.data.number),'an attacker who opened the code of their own TV has the secret, and gets no number');}
- const wrong=String((Number(done.data.number)+1)%10000).padStart(4,'0');state=(await tv.ask('number',{number:wrong})).data;assert.equal(state.state,'waiting');assert.match(state.message,/Scan again/);assert.equal((await tv.ask('number',{number:done.data.number})).status,410,'one try');assert.equal((await f.login('state',{login:done.login})).data.wrong,true,'the phone says so');assert.equal((await f.login('options',{login:done.login,operation:'login'})).status,409);
- done=await passkeyLogin(f,tv,mine,'login',far);assert.equal((await tv.ask('number',{number:done.data.number})).data.state,'done');assert.deepEqual((await f.login('state',{login:done.login})).data,{desk:'Living room TV',near:true,done:true});
- // Another browser can't answer for this TV.
- const other=f.screen('tv');await other.state();assert.equal((await other.ask('number',{number:done.data.number})).status,410);
-});
-test('a TV that moves to the phone’s network after the scan still asks for the number',async t=>{
- const f=await fixture(t),mine=passkey(),far='198.51.100.9';let at=far;const tv=f.screen('tv',()=>at),{text}=await f.newPhone().ask(f.ticketOf(await tv.state())),login=new URL(JSON.parse(text).asks[0].url).hash.slice(1);
- assert.equal((await f.login('state',{login})).data.far,true,'the page warns before the passkey');at='203.0.113.7';await tv.state();assert.equal((await f.login('state',{login})).data.near,false);
- const {data}=await f.login('options',{login,operation:'register'});assert.ok((await f.login('verify',{login,requestId:data.requestId,response:mine.create(data.options)})).data.number);
-});
-test('without a trusted address the number is always asked for',async t=>{
- const f=await fixture(t,{addressHeader:null}),tv=f.screen('tv');assert.ok((await passkeyLogin(f,tv,passkey(),'register','203.0.113.7')).data.number,'a visitor’s own header counts for nothing');
+test('the login page logs in from any network, and warns before the passkey when the networks differ',async t=>{
+ const f=await fixture(t),tv=f.screen('tv'),done=await passkeyLogin(f,tv,passkey(),'register','198.51.100.9');assert.equal(done.data.done,true,done.text);assert.equal((await tv.state()).state,'done');
+ await tv.ask('restart',{});const {text}=await f.newPhone('198.51.100.9').ask(f.ticketOf(await tv.state())),login=new URL(JSON.parse(text).asks[0].url).hash.slice(1);assert.deepEqual((await f.login('state',{login},{at:'198.51.100.9'})).data,{desk:'Living room TV',done:false,near:false,far:true});
  const at=(remoteAddress,value)=>networkOf({socket:{remoteAddress},headers:{'x-real-ip':value}},'x-real-ip');
  assert.equal(at('127.0.0.1','203.0.113.7'),'203.0.113.7');assert.equal(at('::1','2001:db8:1:2:aaaa::1'),at('::1','2001:db8:1:2::9'));assert.notEqual(at('::1','2001:db8:1:3::1'),at('::1','2001:db8:1:2::1'));assert.equal(at('::1','2001:db8::1'),at('::1','2001:db8::2'));for(const value of ['10.0.0.1','fd00::1','x',undefined])assert.equal(at('127.0.0.1',value),null,String(value));assert.equal(at('198.51.100.9','203.0.113.7'),'198.51.100.9','a direct visitor’s header counts for nothing');
 });
@@ -163,20 +149,26 @@ test('rows of the older TV demo still end by themselves',async t=>{
  const server=createDemo({database:file});server.listen(0);await once(server,'listening');await new Promise(resolve=>server.close(resolve));db=new DatabaseSync(file);assert.deepEqual(db.prepare('SELECT key FROM demo_tvs').all().map(({key})=>key),['new']);db.close();rmSync(folder,{recursive:true,force:true});
 });
 
-test('a phone logs the TV in without the login page; from another network only the TV’s number does it',async t=>{
- const f=await fixture(t),mine=passkey(),far='198.51.100.9',tv=f.screen('tv');await passkeyLogin(f,tv,mine,'register');assert.equal((await tv.state()).state,'done');
- const inApp=async at=>{await tv.ask('restart',{});const phone=f.newPhone(at),ticket=f.ticketOf(await tv.state()),{text}=await phone.ask(ticket),page=new URL(JSON.parse(text).asks[0].url).hash.slice(1),asked=(await phone.ask(ticket,'passkey')).data,{response,id}=mine.get({challenge:asked.challenge});const {clientDataJSON,authenticatorData,signature,userHandle}=response;return {phone,ticket,page,asked,credential:{id,clientDataJSON,authenticatorData,signature,userHandle}};};
- const near=await inApp();assert.deepEqual([near.asked.rp_id,near.asked.same_network],['demo.passli.app',true]);
- assert.equal((await f.newPhone().ask(near.ticket,'passkey')).status,409,'another phone');assert.equal((await near.phone.ask(near.ticket,'login',{credential:{...near.credential,signature:'AAAA'}})).status,400);assert.equal((await near.phone.ask(near.ticket,'login',{credential:near.credential})).status,400,'a challenge is for one try');
- const again=await inApp();assert.deepEqual((await again.phone.ask(again.ticket,'login',{credential:again.credential})).data,{done:true});assert.equal((await tv.state()).state,'done');
- const away=await inApp(far);assert.equal(away.asked.same_network,false);const got=await away.phone.ask(away.ticket,'login',{credential:away.credential});assert.match(got.data.number,/^[0-9]{4}$/);
- const state=await tv.state();assert.equal(state.state,'number');assert.ok(!JSON.stringify(state).includes(got.data.number),'the screen does not show it');assert.ok(!(await f.login('state',{login:away.page})).text.includes(got.data.number),'nor does the page of the same request');
- assert.ok(!(await away.phone.ask(away.ticket)).text.includes(got.data.number),'opening it again does not give it');assert.equal((await away.phone.ask(away.ticket,'login',{credential:away.credential})).status,409);assert.equal((await f.login('options',{login:away.page,operation:'login'})).status,409);
- assert.equal((await tv.ask('number',{number:got.data.number})).data.state,'done');
+// What the Passli app does after a scan: one login, with the passkey's registration when the site takes it.
+async function inApp(f,tv,mine,{at,register=true}={}){
+ await tv.ask('restart',{});const phone=f.newPhone(at),ticket=f.ticketOf(await tv.state()),{text}=await phone.ask(ticket),hash=sha(text).toString('hex'),asked=(await phone.ask(ticket,'passkey')).data,account=await phone.ask(ticket,'account',{request_hash:hash});assert.equal(account.status,200,account.text);
+ const {id:made,response:{clientDataJSON:created,attestationObject}}=mine.create(account.data);if(register)assert.equal((await phone.ask(ticket,'register',{request_hash:hash,credential:{id:made,clientDataJSON:created,attestationObject}})).status,200);
+ const {id,response:{clientDataJSON,authenticatorData,signature,userHandle}}=mine.get({challenge:asked.challenge}),credential={id,clientDataJSON,authenticatorData,signature,userHandle};
+ return {phone,ticket,hash,registration:{id:made,clientDataJSON:created,attestationObject},asked,account:account.data,credential,send:(change={})=>phone.ask(ticket,'login',{credential:{...credential,...change}})};
+}
+test('one scan logs the TV in: the first time, again, and after the account was deleted',async t=>{
+ const f=await fixture(t),mine=passkey(),tv=f.screen('tv');
+ const first=await inApp(f,tv,mine);assert.deepEqual([first.asked.rp_id,first.asked.same_network,first.account.user.name,first.account.rp.id],['demo.passli.app',true,'Ploverbox viewer','demo.passli.app']);assert.equal((await tv.state()).state,'opened');
+ assert.equal((await f.newPhone().ask(first.ticket,'account',{request_hash:'0'.repeat(64)})).status,409,'another phone');
+ assert.deepEqual((await first.send()).data,{done:true});assert.equal((await tv.state()).state,'done');assert.equal((await first.send()).status,410,'once');
+ const far=await inApp(f,tv,mine,{at:'198.51.100.9'});assert.equal(far.asked.same_network,false,'the phone warns');assert.deepEqual((await far.send()).data,{done:true},'and nothing more is asked');
+ f.advance(31*minute);await tv.state();const later=await inApp(f,tv,mine);assert.deepEqual((await later.send()).data,{done:true},'the same passkey, a new account');assert.equal((await tv.state()).state,'done');
+ assert.deepEqual((await (await inApp(f,tv,mine)).send()).data,{done:true},'which then is known');
 });
-test('a number that nobody types ends with its login, and a passkey of a deleted account leaves the TV free to try again',async t=>{
- const f=await fixture(t),mine=passkey(),tv=f.screen('tv');await passkeyLogin(f,tv,mine,'register');
- const start=async(at,key=mine)=>{await tv.ask('restart',{});const phone=f.newPhone(at),ticket=f.ticketOf(await tv.state());await phone.ask(ticket);const {challenge}=(await phone.ask(ticket,'passkey')).data,{id,response:{clientDataJSON,authenticatorData,signature,userHandle}}=key.get({challenge});return {phone,ticket,reply:await phone.ask(ticket,'login',{credential:{id,clientDataJSON,authenticatorData,signature,userHandle:userHandle??'AAAA'}})};};
- assert.ok((await start('198.51.100.9')).reply.data.number);assert.equal((await tv.state()).state,'number');f.advance(5*minute+1);const after=await tv.state();assert.equal(after.state,'waiting');assert.match(after.message,/without an answer/);
- const unknown=await start(undefined,passkey());assert.equal(unknown.reply.status,400);assert.equal((await unknown.phone.ask(unknown.ticket,'passkey')).status,200,'another passkey');assert.equal((await unknown.phone.ask(unknown.ticket,'decline')).status,200);assert.equal((await tv.state()).state,'waiting');
+test('a wrong signature makes no account, and a passkey without a registration leaves the TV free to try again',async t=>{
+ const f=await fixture(t),mine=passkey(),tv=f.screen('tv'),bad=await inApp(f,tv,mine);assert.equal((await bad.send({signature:'AAAA'})).status,400);assert.equal((await bad.send()).status,400,'a challenge is for one try');
+ const other=passkey(),swapped=await inApp(f,tv,other),{id}=passkey().get({challenge:'x'});await swapped.phone.ask(swapped.ticket,'register',{request_hash:swapped.hash,credential:{...swapped.registration,id}});assert.equal((await swapped.send({id})).status,400,'an ID that is not the attested one');
+ assert.deepEqual((await (await inApp(f,tv,other)).send()).data,{done:true},'and its owner can still use the passkey');
+ const unknown=await inApp(f,tv,mine,{register:false}),reply=await unknown.send();assert.equal(reply.status,400);assert.match(reply.data.error,/No Ploverbox account/,'the wrong one left nothing behind');
+ assert.equal((await unknown.phone.ask(unknown.ticket,'passkey')).status,200,'another passkey');assert.equal((await unknown.phone.ask(unknown.ticket,'decline')).status,200);assert.equal((await tv.state()).state,'waiting');
 });
