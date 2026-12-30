@@ -261,45 +261,7 @@ The origin root selects a demo. Hotel check-in is at `/hotel/`, TV login at `/tv
 Northstar at `/northstar/`, Schwab mutual authentication is `/schwab/`,
 and Wells Fargo-inspired Bank Wire is `/wire/`. Each has Passli Demo Home navigation.
 
-The Schwab
-operator first connects the customer identity, then reads a random two-digit code
-from the agent screen. The customer enters it on the Passli approval webpage
-before the existing phone approval ceremony. The exact code is identity-signed.
-The Schwab page explains traditional-call man-in-the-middle risks and the planned
-Passli CallerID digital channel for making and receiving calls in the mobile app
-or browser, with a Call Schwab button. The button retains the
-current Connect/identity-approval demonstration; it does not place an audio call.
-Secure calling remains a proposed design in the Passli secure voice calling spec.
-Native push code entry and a production bank agent lookup are not implemented.
-The Steve Kirsch field is a fictional display fixture; the connected pairwise
-Passli subject is the verified identity. Codes mitigate accidental approvals but
-can be relayed by a scammer. Declines record only local demo concerns.
-
-Wire defaults to $1,000 to OpenAI with fictional routing/account numbers. The
-server requests Level 1 below $1,000 and Level 3 from $1,000. The displayed level
-updates immediately when the amount changes in either direction. Passli policy may
-require more. The server computes the level from the exact amount. No money
-moves. `suite.mjs` owns cookie-isolated state and server-derived requests;
-`signature.mjs` independently verifies both signatures and exact request fields.
-After approval, `/wire/` shows a separate result page with the original amount,
-recipient and success, cancellation or verification failure. Pending requests
-remain pending. Return to Wire funds dismisses the result and retains the amount
-and connected identity for another wire. Results survive reload without consuming
-the signature response again. This demonstration never sends money.
-Requires corresponding Passli API651 and Code815 code-entry support. Existing
-Northstar walkthrough stays available; new walkthrough minisites are visual
-previews and refuse real connection. Run `node --test demo/test/*.test.mjs`
-from the repository root. Publication and phone acceptance are pending.
-
-### Connect callback correction (0.1.27)
-
-All three new minisites preserve the Direct adapter's exact 43-character opaque
-state. The suite selects its callback only when the saved pending state matches
-the current browser cookie; unrelated Northstar callbacks pass through normally.
-The previous `suite.` prefix violated the provider request contract and made
-Connect fail before authentication. Regression tests now use the real Direct
-adapter and cover Schwab and wire, PKCE preservation, other-browser denial
-and callback replay. This is a demo-service-only update; API651/Code815 suffice.
+Run `node --test demo/test/*.test.mjs` from the repository root.
 
 ## Hotel check-in and TV login by QR code (0.1.51)
 
@@ -333,8 +295,23 @@ for. The format is in skirsch/passli, `docs/specs/identity/scan_request.md`.
 The older TV login with Sign in with Passli and remembered TVs is gone. The rows in its
 tables (`demo_tvs`, `demo_tv_phones`, `demo_tv_requests`) still end at their own time.
 
-## Schwab and Bank Wire: approval levels (0.1.51)
+## Schwab and Bank Wire by request
 
-Passli has Levels 1 to 3 and refuses anything higher. Both demos asked for the older 4 and 5,
-so an approval could not finish. Schwab now asks for Level 3, a wire below $1,000 for Level 1
-and any other wire for Level 3. Both still start with the older Sign in with Passli.
+Both use the same request as the hotel and the TV, in `scan.mjs`. There is no login and no account.
+
+- **Schwab:** the customer scans the code on the page. The phone shows the web address that Passli
+  checked and a two-digit code, and the agent must say the same code: that is how the bank proves
+  itself. One Face ID signs a text with that code: that is how the customer does. A new scan has a new
+  code. The code helps against a mix-up; a scammer who is on both calls could pass it on. The demo
+  places no call.
+- **Wire:** $1,000 to OpenAI with fictional numbers, or another amount. A scan is always signed at
+  Level 3, with Face ID. In a browser with the Passli extension there is also a button: it sends an
+  AuthZ 2.0 request with `"signer": "personal"`, at Level 1 below $1,000 and Level 3 from there. The
+  user's own settings may ask for more. `checkPersonalSignature` checks the answer on the server, for
+  the exact request, once, within five minutes. A new amount ends the old request.
+- A real bank compares the key of the signature with the one that the customer registered. The demos
+  only show it.
+- No money moves. Everything is only in memory and deleted after 30 minutes at most.
+
+The older version with Sign in with Passli is gone. The rows in its table (`demo_suite`) still end at
+their own time, within 30 minutes.

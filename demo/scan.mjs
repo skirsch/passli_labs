@@ -1,13 +1,13 @@
-import {createHash,createPublicKey,generateKeyPairSync,randomBytes,sign,verify} from 'node:crypto';
+import {createHash,createPublicKey,generateKeyPairSync,randomBytes,randomInt,sign,verify} from 'node:crypto';
 import {isIPv4,isIPv6} from 'node:net';
 import {qrSvg} from './qr.mjs';
-import {createScanDesk,newScanKey,openScanCard,passliTimeKeys} from './native-runtime/packages/scan-request-company.mjs';
+import {checkPersonalSignature,createScanDesk,newScanKey,openScanCard,passliTimeKeys} from './native-runtime/packages/scan-request-company.mjs';
 import {createRPPasskeys,ordinaryPasskeyAlgorithms} from './native-runtime/scripts/fedcm/rp-passkeys.mjs';
 import {passkeyCeremony} from './native-runtime/scripts/fedcm/rp-passkey-ceremony.mjs';
 
-// Two demos on one kind of request: a screen shows a QR code, the phone opens the
+// Four demos on one kind of request: a screen shows a QR code, the phone opens the
 // request in Passli. The hotel asks for information, a card to bill, an ID and a
-// signature, the TV for a login. createScanDesk does the ticket and the encryption.
+// signature, the TV for a login, and the two bank demos for a signature. A wire can also be signed in the browser. createScanDesk does the ticket and the encryption.
 // Everything here is only in this process's memory: nothing outlives a restart, and
 // `keep` ends the rest.
 const minute=60000,keep=30*minute,turn=minute,maxScreens=1000,maxScreensOfNetwork=100,maxAccounts=2000,maxChallenges=20;
@@ -22,6 +22,16 @@ export const hotelTerms=`These are the terms of a made-up hotel. They bind nobod
 4. The room is non-smoking. Cleaning after smoking costs $250.
 5. It is quiet in the hotel from 22:00 to 7:00.`;
 const id=(bytes=32)=>randomBytes(bytes).toString('base64url'),digest=value=>createHash('sha256').update(value).digest(),token=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value);
+/** What the bank asks for: Level 1 below $1,000, Level 3 from there. */
+export function wireDetails(value='1000.00'){
+ if(typeof value!=='string'||!/^\d{1,8}(\.\d{1,2})?$/.test(value))stop(400,'Enter an amount in dollars, such as 250.00.');
+ const [whole,fraction='']=value.split('.'),cents=Number(whole)*100+Number(fraction.padEnd(2,'0'));if(cents<=0)stop(400,'Enter an amount greater than zero.');
+ const amount=(cents/100).toFixed(2);return {amount,shown:'$'+amount.replace(/\B(?=(\d{3})+\.)/g,','),level:cents<100000?1:3};
+}
+const desks={hotel:'Lobby kiosk 1',tv:'Living room TV',schwab:'Call with an agent',wire:'Wire page'},bankNotice='This is a demo. What it receives is deleted within 30 minutes. No bank is connected and no money moves.';
+const newCode=before=>{let code;do code=String(randomInt(0,100)).padStart(2,'0');while(code===before);return code;};
+const receipt=({level,agent,signedAt,fingerprint})=>({level,agent:!!agent,signedAt,key:fingerprint});
+const wireTo='OpenAI',wireAccount='Routing 000000000, account 000123456789';
 const stop=(status,message)=>{throw Object.assign(Error(message),{status,plain:true});};
 const readBody=async(req,max)=>{let text='';for await(const part of req){text+=part;if(Buffer.byteLength(text)>max)stop(413,'Request too large.');}let value;try{value=JSON.parse(text||'{}');}catch{stop(400,'This is not JSON.');}return value&&typeof value==='object'&&!Array.isArray(value)?value:stop(400,'This is not JSON.');};
 
@@ -84,6 +94,7 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
  const secure=origin.startsWith('https:'),host=secure?new URL(origin).host:'demo.passli.app',cookieName=(secure?'__Host-':'')+'passli-demo-screen';
  const screens=new Map(),logins=new Map(),accounts=new Map(),keys=new Map(),listeners=new Map(),desk=createScanDesk({host,timeKeys,now}),processor=createDemoProcessor({now}),issuer=createDemoIssuer();
  const cookie=req=>req.headers.cookie?.split(';').map(part=>part.trim()).find(part=>part.startsWith(cookieName+'='))?.slice(cookieName.length+1);
+ const signatureKeys=async()=>typeof timeKeys==='function'?timeKeys():timeKeys;
  /** Ends every QR code and open request of a screen, and with `all` what it received. */
  function clear(screen,all=false){
   for(const code of [screen.shown,screen.before,screen.open])code?.end();screen.shown=screen.before=screen.open=null;if(screen.login)logins.delete(screen.login.secret);screen.login=null;
@@ -102,7 +113,7 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
    if(network&&[...screens.values()].filter(other=>other.network===network).length>=maxScreensOfNetwork)stop(429,'Too many demo screens are open on this network. Try again later.');
    // The one that was used longest ago, and that no phone is answering, makes room.
    if(screens.size>=maxScreens)drop([...screens.values()].find(old=>!old.open)??stop(503,'Too many demo screens are open. Try again later.'));
-   screen={key,kind,csrf:id(),desk:kind==='hotel'?'Lobby kiosk 1':'Living room TV',shown:null,before:null,open:null,login:null,result:null,message:''};
+   screen={key,kind,csrf:id(),desk:desks[kind],...(kind==='wire'?{amount:'1000.00',asked:new Map()}:kind==='schwab'?{code:newCode()}:{}),shown:null,before:null,open:null,login:null,result:null,message:''};
   }
   // Use keeps the screen and its cookie; an answer keeps its own end.
   screens.delete(key);screens.set(key,screen);screen.network=network;if(screen.login&&screen.login.network!==network)screen.login.network=null;screen.ends=now()+keep;
@@ -112,7 +123,7 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
  function wanted(screen,code){
   const both={desk:screen.desk,
    onOpen(){for(const other of [screen.shown,screen.before])if(other&&other!==code())other.end();Object.assign(screen,{shown:null,before:null,open:code(),message:''});publish(screen);},
-   onEnd(why){if(screen.open!==code())return;clear(screen);screen.message=why==='declined'?'The request was declined on the phone.':'That request ended without an answer.';publish(screen);}};
+   onEnd(why){if(screen.open!==code())return;clear(screen);if(screen.kind==='schwab')screen.code=newCode(screen.code);screen.message=why==='declined'?'The request was declined on the phone.':'That request ended without an answer.';publish(screen);}};
   if(screen.kind==='tv'){
    // The login page opens with a secret, not with the ticket on the screen. Whoever opened the
    // code has it, and that may be somebody who then sends the page on to another person.
@@ -135,6 +146,18 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
      try{await check(login,{requestId,response:credential});}catch(error){forget();throw error;}
     }};
   }
+  if(screen.kind==='schwab'){
+   const said=screen.code;
+   return {...both,company:'Schwab demonstration',purpose:'Check this call',about:'The agent must say this code: '+said,notice:bankNotice,
+    asks:[{kind:'sign',title:'This call',text:'I am on a call with the Schwab demonstration. The agent told me the code '+said+'.\n\nThis says only who I am on this call. It approves no payment and changes no account.'}],
+    onAnswer({signature}){Object.assign(screen,{open:null,result:{ends:now()+keep,signed:receipt(signature)}});publish(screen);}};
+  }
+  if(screen.kind==='wire'){
+   const {amount,shown,level}=wireDetails(screen.amount);
+   return {...both,company:'Bank Wire demonstration',purpose:'Approve a wire of '+shown,about:'To '+wireTo+'. '+wireAccount,notice:bankNotice,
+    asks:[{kind:'sign',title:'Wire of '+shown,text:'Send '+shown+' to '+wireTo+'.\n'+wireAccount+'.\n\nThis is a demonstration. No money moves.'}],
+    onAnswer({signature}){Object.assign(screen,{open:null,result:{ends:now()+keep,wire:{amount:shown,level},signed:receipt(signature)}});publish(screen);}};
+  }
   return {...both,company:'Quillmere Hotel',purpose:'Check in',about:'Reservation QM-2041, two nights',notice:'This is a demo. Everything is deleted within 30 minutes. No card is billed. The card number is never stored, only its last 4 digits.',
    asks:[...hotelItems,{kind:'card',required:true,for:'your stay and extras',limit:{amount:'600.00',currency:'USD'},until:new Date(now()+14*86400000).toISOString().slice(0,10),processor:{name:processor.name,key:processor.publicKey}},
     {kind:'id',required:true,facts:['name','over_21','valid_until'],sample:{issuer:issuer.name,name:issuer.holder}},{kind:'sign',title:'Terms of your stay',text:hotelTerms}],
@@ -155,8 +178,8 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
  }
  // The screen itself learns only that it is done and a first name.
  function view(screen){
-  const code=shownCode(screen),{result}=screen;
-  return {kind:screen.kind,csrf:screen.csrf,mode,desk:screen.desk,message:screen.message,state:result?'done':screen.open?'opened':'waiting',...(code?{qr:'/api/scan/qr?ticket='+code.ticket,turnsIn:Math.max(0,code.at+turn-now())}:{}),...(result?{firstName:result.firstName,...(result.room?{room:result.room}:{})}:{})};
+  const code=shownCode(screen),{result}=screen,wire=screen.kind==='wire'&&wireDetails(screen.amount);
+  return {kind:screen.kind,csrf:screen.csrf,mode,desk:screen.desk,message:screen.message,state:result?'done':screen.open?'opened':'waiting',...(code?{qr:'/api/scan/qr?ticket='+code.ticket,app:appLink(code.link),turnsIn:Math.max(0,code.at+turn-now())}:{}),...(wire?{amount:wire.amount,level:wire.level}:{}),...(screen.kind==='schwab'?{code:screen.code}:{}),...(result?.signed?{signed:result.signed,wire:result.wire}:{}),...(result?.firstName!==undefined?{firstName:result.firstName,...(result.room?{room:result.room}:{})}:{})};
  }
  function publish(screen){for(const res of listeners.get(screen.key)||[])if(screens.has(screen.key))res.write('data: '+JSON.stringify(view(screen))+'\n\n');else res.end();}
  const passkeys=createRPPasskeys({origin,name:'Ploverbox TV',algorithms:ordinaryPasskeyAlgorithms,now,ledger:{
@@ -211,9 +234,9 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
     if(phone){if(req.method!=='POST')return json(405,{error:'Method not allowed.'});const {status,body}=await desk.phone(path,await readBody(req,65536),networkOf(req,addressHeader));return send(status,body);}
     const url=new URL(req.url,origin),ownPage=()=>{if(req.method!=='POST')stop(405,'Method not allowed.');if(req.headers.origin!==origin)stop(403,'Open this page again.');};
     if(path.startsWith('/api/scan/login/')){ownPage();return json(200,await loginCall(req,path,await readBody(req,32768)));}
-    const kind=url.searchParams.get('demo')==='tv'?'tv':'hotel';
+    const kind=Object.hasOwn(desks,url.searchParams.get('demo'))?url.searchParams.get('demo'):'hotel';
     if(req.method==='GET'&&path==='/api/scan/qr'){
-     const value=cookie(req),own=token(value)?['hotel','tv'].map(name=>screens.get(digest(value).toString('hex')+name)):[],code=own.flatMap(screen=>[screen?.shown,screen?.before]).find(each=>each&&each.ticket===url.searchParams.get('ticket'));
+     const value=cookie(req),own=token(value)?Object.keys(desks).map(name=>screens.get(digest(value).toString('hex')+name)):[],code=own.flatMap(screen=>[screen?.shown,screen?.before]).find(each=>each&&each.ticket===url.searchParams.get('ticket'));
      if(!code)stop(404,'This QR code ended.');res.writeHead(200,{'Content-Type':'image/svg+xml'});res.end(qrSvg(appLink(code.link),'M'));return true;
     }
     const screen=screenFor(req,res,kind);
@@ -226,11 +249,26 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
      const entries=listeners.get(screen.key)||new Set();listeners.set(screen.key,entries);entries.add(res);const beat=setInterval(()=>res.write(': keepalive\n\n'),25000);beat.unref();
      res.once('close',()=>{clearInterval(beat);entries.delete(res);if(!entries.size&&listeners.get(screen.key)===entries)listeners.delete(screen.key);});return true;
     }
-    ownPage();if(req.headers['x-demo-csrf']!==screen.csrf)stop(403,'Reload this page.');const body=await readBody(req,4096);
+    ownPage();if(req.headers['x-demo-csrf']!==screen.csrf)stop(403,'Reload this page.');const body=await readBody(req,path==='/api/scan/signed'?65536:4096);
     if(path==='/api/scan/restart'){
      // Start again: the answer is deleted now, and every QR code of this screen ends.
      clear(screen,true);screen.message='';if(kind==='tv'&&typeof body.name==='string'&&/^[A-Za-z0-9 .,'-]{1,40}$/.test(body.name.trim()))screen.desk=body.name.trim();
+     if(kind==='wire'){screen.asked.clear();if(body.amount!==undefined)screen.amount=wireDetails(body.amount).amount;}if(kind==='schwab')screen.code=newCode(screen.code);
      publish(screen);return json(200,view(screen));
+    }
+    // The same wire, signed in the browser: an AuthZ 2.0 request for the Passli extension.
+    if(kind==='wire'&&path==='/api/scan/ask'){
+     if(screen.result||screen.open)stop(409,'This wire is being approved already.');
+     for(const [key,{ends}] of screen.asked)if(ends<=now())screen.asked.delete(key);if(screen.asked.size>=20)stop(429,'Too many tries. Wait a minute.');
+     const {amount,shown,level}=wireDetails(screen.amount),exp=Math.floor(now()/1000)+300,name=id(16),request=JSON.stringify({v:2,rpId:host,signer:'personal',nonce:id(16),exp,...(level>1?{min_level:level}:{}),authorization_details:[{type:'transfer',amount,currency:'USD',to:wireTo,reference:wireAccount}]});
+     screen.asked.set(name,{request,level,shown,ends:exp*1000});return json(200,{id:name,request});
+    }
+    if(kind==='wire'&&path==='/api/scan/signed'){
+     const asked=screen.asked.get(body.id);screen.asked.delete(body.id);if(!asked||asked.ends<=now())stop(410,'This request ended. Try again.');
+     const keys=await signatureKeys().catch(()=>stop(503,'The signature could not be checked now. Try again.'));let signature;
+     try{signature=checkPersonalSignature({requestText:asked.request,origin,signature:typeof body.result==='string'?JSON.parse(body.result):body.result,timeKeys:keys,minLevel:asked.level});}catch{stop(400,'The bank refused this signature.');}
+     if(screen.result||screen.open)stop(409,'This wire was approved already.');
+     clear(screen);Object.assign(screen,{message:'',result:{ends:now()+keep,wire:{amount:asked.shown,level:asked.level},signed:receipt(signature)}});publish(screen);return json(200,view(screen));
     }
     if(path==='/api/scan/bill'){
      const {card}=screen.result?.office??{},bill={stay:['Two nights and tax',42336],extras:['Extras',25000]}[body.what];if(!card||!bill)stop(410,'There is nothing to bill.');

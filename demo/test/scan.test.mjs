@@ -4,7 +4,7 @@ import {once} from 'node:events';
 import {createCipheriv,createHash,createPublicKey,diffieHellman,generateKeyPairSync,hkdfSync,randomBytes,sign} from 'node:crypto';
 import jsQR from 'jsqr';
 import {createDemo} from '../server.mjs';
-import {hotelTerms,networkOf} from '../scan.mjs';
+import {hotelTerms,networkOf,wireDetails} from '../scan.mjs';
 import {passliTimeKeys} from '../native-runtime/packages/scan-request-company.mjs';
 import {qrSvg} from '../qr.mjs';
 
@@ -171,4 +171,35 @@ test('a wrong signature makes no account, and a passkey without a registration l
  assert.deepEqual((await (await inApp(f,tv,other)).send()).data,{done:true},'and its owner can still use the passkey');
  const unknown=await inApp(f,tv,mine,{register:false}),reply=await unknown.send();assert.equal(reply.status,400);assert.match(reply.data.error,/No Ploverbox account/,'the wrong one left nothing behind');
  assert.equal((await unknown.phone.ask(unknown.ticket,'passkey')).status,200,'another passkey');assert.equal((await unknown.phone.ask(unknown.ticket,'decline')).status,200);assert.equal((await tv.state()).state,'waiting');
+});
+// What the Passli extension gives a page for its request.
+const signHere=(state,level,more)=>({request:state.request,result:personal(state.request,{level,...more})});
+test('the wire: one scan at Level 3, or the browser at the level that the bank asks for',async t=>{
+ for(const [amount,level] of [['0.01',1],['999.99',1],['1000',3],['5000.01',3]])assert.equal(wireDetails(amount).level,level);for(const amount of ['0','-1','1e3','NaN','1000.001','1,000',1000])assert.throws(()=>wireDetails(amount));
+ const f=await fixture(t),page=f.screen('wire');let state=await page.state();assert.deepEqual([state.amount,state.level,state.state],['1000.00',3,'waiting'],'no login first');
+ // The phone.
+ state=(await page.ask('restart',{amount:'2500'})).data;const phone=f.newPhone(),ticket=f.ticketOf(state),{text}=await phone.ask(ticket),asked=JSON.parse(text);assert.match(asked.purpose,/\$2,500\.00/);assert.match(asked.asks[0].text,/\$2,500\.00 to OpenAI/);assert.deepEqual(asked.asks.map(({kind})=>kind),['sign']);
+ assert.equal((await page.ask('ask',{})).status,409,'one way at a time');assert.equal((await phone.ask(ticket,'answer',seal(text,{},personal(text,{level:1})))).status,400);assert.equal((await phone.ask(ticket,'answer',seal(text,{},personal(text)))).status,200);
+ state=await page.state();assert.deepEqual([state.state,state.wire,state.signed.level],['done',{amount:'$2,500.00',level:3},3]);
+ // The browser.
+ const inBrowser=async(amount,level,more={},change=x=>x)=>{await page.ask('restart',{amount});const got=(await page.ask('ask',{})).data,{result}=signHere(got,level,more);return {got,result,reply:await page.ask('signed',change({id:got.id,result}))};};
+ const small=await inBrowser('250.00',1);assert.deepEqual([small.reply.data.state,small.reply.data.signed.level],['done',1]);assert.equal(JSON.parse(small.got.request).min_level,undefined);assert.equal(JSON.parse(small.got.request).authorization_details[0].amount,'250.00');
+ assert.equal((await page.ask('signed',{id:small.got.id,result:small.result})).status,410,'once');
+ const agent=await inBrowser('250.00',1,{agent:true});assert.equal(agent.reply.data.signed.agent,true,'an AI agent is named');
+ for(const level of [1,2])assert.equal((await inBrowser('1000.00',level)).reply.status,400,'too low');assert.equal((await inBrowser('1000.00',3)).reply.data.state,'done');
+ for(const more of [{by:signer()},{site:'https://evil.example'}])assert.equal((await inBrowser('1000.00',3,more)).reply.status,400);
+ await page.ask('restart',{amount:'5.00'});const cheap=(await page.ask('ask',{})).data;await page.ask('restart',{amount:'900000.00'});assert.equal((await page.ask('signed',{id:cheap.id,result:personal(cheap.request,{level:1})})).status,410,'a new amount ends the old request');
+ const other=f.screen('wire');await other.state();const mine=(await page.ask('ask',{})).data;assert.equal((await other.ask('signed',{id:mine.id,result:personal(mine.request)})).status,410,'another browser');
+ f.advance(5*minute+1);assert.equal((await page.ask('signed',{id:mine.id,result:personal(mine.request)})).status,410);
+});
+test('the bank call: the phone and the agent have the same code, and one approval confirms the customer',async t=>{
+ const f=await fixture(t),page=f.screen('schwab'),state=await page.state();assert.match(state.code,/^\d\d$/);
+ const phone=f.newPhone(),ticket=f.ticketOf(state),{text}=await phone.ask(ticket),asked=JSON.parse(text);assert.equal(asked.host,'demo.passli.app');assert.ok(asked.about.includes(state.code)&&asked.asks[0].text.includes('the code '+state.code));
+ await phone.ask(ticket,'decline');const next=await page.state();assert.notEqual(next.code,state.code,'a new call, a new code');assert.match(next.message,/declined/);
+ const again=f.newPhone(),second=f.ticketOf(next),request=(await again.ask(second)).text;assert.equal((await again.ask(second,'answer',seal(request,{},personal(request)))).status,200);const done=await page.state();assert.deepEqual([done.state,done.signed.level],['done',3]);
+ f.advance(30*minute);assert.equal((await page.state()).state,'waiting');
+});
+test('the start page leads to every demo, and nothing asks for the older login',async t=>{
+ const f=await fixture(t),home=await(await fetch(f.base+'/')).text();assert.doesNotMatch(home,/Sign in with Passli/);
+ for(const name of ['northstar','hotel','tv','schwab','wire']){assert.match(home,new RegExp('href="/'+name+'/"'));const reply=await fetch(f.base+'/'+name+'/');assert.equal(reply.status,200,name);const html=await reply.text();assert.match(html,/<main/);for(const [,path] of name==='northstar'?[]:html.matchAll(/(?:src|href)="(\/[^"]*)"/g))assert.ok((await fetch(f.base+path)).ok,name+' '+path);}
 });

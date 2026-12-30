@@ -9,7 +9,6 @@ import {fileURLToPath} from 'node:url';
 import {freshWorld,expire,publicState,act,random,authorizedAccount} from './model.mjs';
 import {version} from './version.mjs';
 import {createPassli} from './passli.mjs';
-import {createSuite} from './suite.mjs';
 import {createScan} from './scan.mjs';
 import {validatePiiRelease,validateDelivery,publicRelease} from './pii.mjs';
 
@@ -48,14 +47,13 @@ export function createDemo({origin='http://127.0.0.1:18766',database=':memory:',
     db.prepare('DELETE FROM bindings WHERE visitor IN (SELECT id FROM visitors WHERE updated < ?)').run(now()-86400000);
     removeOld.run(now()-86400000);for(const old of oldTables)old.run(now());
   };
-  // The TV demo before 0.1.51 kept rows that end by themselves: they still do.
-  const oldTables=db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('demo_tvs','demo_tv_phones','demo_tv_requests')").all().map(({name})=>db.prepare(`DELETE FROM ${name} WHERE json_extract(data,'$.expires') <= ?`));
+  // The older TV and bank demos kept rows that end by themselves: they still do.
+  const oldTables=db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('demo_tvs','demo_tv_phones','demo_tv_requests','demo_suite')").all().map(({name})=>db.prepare(`DELETE FROM ${name} WHERE json_extract(${name==='demo_suite'?'state':'data'},'$.expires') <= ?`));
   sweep();const cleanup=setInterval(sweep,cleanupInterval);cleanup.unref();
   const view=world=>({...publicState(world),cart:cartView(world),...(mode==='real'?{mode:'real',modeLabel:'Real Passli authentication · Fictional Northstar accounts'}:{})});
   const files=new Map([['/northstar/', ['index.html','text/html; charset=utf-8']],['/privacy',['privacy.html','text/html; charset=utf-8']],['/terms',['terms.html','text/html; charset=utf-8']],['/native-northstar.js',['native-northstar.js','text/javascript; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/passli-mark.svg',['passli-mark.svg','image/svg+xml']]].map(([url,[file,type]])=>[url,{body:readFileSync(resolve(here,'public',file)),type}]));
-  for(const [path,file,type] of [['/','selector.html','text/html; charset=utf-8'],['/tv/','tv.html','text/html; charset=utf-8'],['/schwab/','minisite.html','text/html; charset=utf-8'],['/wire/','minisite.html','text/html; charset=utf-8'],['/suite.js','suite.js','text/javascript; charset=utf-8'],['/approval-labels.js','approval-labels.js','text/javascript; charset=utf-8'],['/suite.css','suite.css','text/css; charset=utf-8'],['/hotel/','hotel.html','text/html; charset=utf-8'],['/tv/login/','tv-login.html','text/html; charset=utf-8'],['/scan.js','scan.js','text/javascript; charset=utf-8'],['/tv-login.js','tv-login.js','text/javascript; charset=utf-8']])files.set(path,{body:readFileSync(resolve(here,'public',file)),type});
+  for(const [path,file,type] of [['/','selector.html','text/html; charset=utf-8'],['/tv/','tv.html','text/html; charset=utf-8'],['/schwab/','schwab.html','text/html; charset=utf-8'],['/wire/','wire.html','text/html; charset=utf-8'],['/suite.css','suite.css','text/css; charset=utf-8'],['/hotel/','hotel.html','text/html; charset=utf-8'],['/tv/login/','tv-login.html','text/html; charset=utf-8'],['/scan.js','scan.js','text/javascript; charset=utf-8'],['/tv-login.js','tv-login.js','text/javascript; charset=utf-8']])files.set(path,{body:readFileSync(resolve(here,'public',file)),type});
   const native=nativeIdentity?createNativeNorthstar({db,origin,config:nativeIdentity,version,now}):null;
-  const suite=createSuite({db,passli,mode,origin,now});
   const scan=createScan({mode,origin,now,addressHeader,...(timeKeys?{timeKeys}:{})});
   for(const file of files.values())if(file.type.startsWith('text/html'))file.body=Buffer.from(file.body.toString().replaceAll('{{DEMO_VERSION}}',version));
   if(publicPrefix)files.get('/').body=files.get('/northstar/').body;
@@ -65,9 +63,6 @@ export function createDemo({origin='http://127.0.0.1:18766',database=':memory:',
     res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
     res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     const path=new URL(req.url,origin).pathname;
-    // Suite callbacks are claimed only by their exact cookie-bound pending state.
-    // Let them complete before Northstar rejects obsolete legacy callbacks.
-    if(await suite(req,res,path))return;
     if(native&&await native.handle(req,res,path))return;
     if(await scan.handle(req,res,path))return;
     if(['/northstar','/hotel','/tv','/tv/login','/schwab','/wire'].includes(path)){res.writeHead(303,{Location:path+'/'});res.end();return;}

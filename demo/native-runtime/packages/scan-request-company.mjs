@@ -48,21 +48,31 @@ export function openScanCard({requestText,privateKey,sealed}){
 const flat=value=>'{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+JSON.stringify(value[key])).join(',')+'}';
 function signed(publicKey,message,signature){try{return publicKey.length===2592&&signature.length===4627&&verify(null,Buffer.from(message),{key:createPublicKey({key:Buffer.concat([SIGNER,publicKey]),format:'der',type:'spki'})},signature);}catch{return false;}}
 /**
- * Checks the personal signature over the whole request text. `timeKeys` are the publicKey
+ * Checks a personal signature over a request's exact text: from a scan, or from the browser, where the
+ * Passli extension signs an AuthZ 2.0 request with "signer": "personal". `timeKeys` are the publicKey
  * values of https://api.passli.app/api/official-key: anybody can make a key and write "Level 3",
- * and only Passli's time stamp says that the key and the level are Passli's.
+ * and only Passli's time stamp says that the key and the level are Passli's. `agent`: an AI agent of
+ * the user signed by itself; then `level` is the agent's. The caller checks that the request is its own, not
+ * expired, and not used before.
  */
-export function checkScanSignature({requestText,origin,signature:file,timeKeys}){
+export function checkPersonalSignature({requestText,origin,signature:file,timeKeys,minLevel=3}){
  if(file?.format!=='passli-official-signature-v2'||typeof file.statement!=='string'||typeof file.time?.statement!=='string')refuse('SCAN_SIGNATURE_MISSING');
  const publicKey=b64(file.public_key),fingerprint=sha256(publicKey).toString('base64url');
- // Level 3 without "agent": a person approved it with Face ID on the phone that scanned.
- if(file.statement!==flat({type:'passli-official-request',origin,request:requestText,official_key:fingerprint,level:3}))refuse('SCAN_SIGNATURE_OTHER_REQUEST');
+ let said;try{said=JSON.parse(file.statement);}catch{refuse('SCAN_SIGNATURE_OTHER_REQUEST');}
+ const {level,agent}=said??{};
+ if(file.statement!==flat({type:'passli-official-request',origin,request:requestText,official_key:fingerprint,level,...(agent===true?{agent}:{})})||![1,2,3].includes(level))refuse('SCAN_SIGNATURE_OTHER_REQUEST');
+ if(level<minLevel)refuse('SCAN_SIGNATURE_LEVEL');
  if(!signed(publicKey,file.statement,b64(file.signature)))refuse('SCAN_SIGNATURE_INVALID');
  const stamped=b64(file.time.signature);
  if(!timeKeys?.some(key=>signed(Buffer.from(key,'base64url').subarray(-2592),file.time.statement,stamped)))refuse('SCAN_TIME_INVALID');
  let time;try{time=JSON.parse(file.time.statement);}catch{refuse('SCAN_TIME_INVALID');}
  if(time.type!=='passli-official-time'||time.key!==fingerprint||time.statement!==sha256(file.statement).toString('base64url')||Number.isNaN(Date.parse(time.time)))refuse('SCAN_TIME_INVALID');
- return {fingerprint,level:3,human:true,signedAt:time.time};
+ return {fingerprint,level,agent:agent===true,human:level===3&&agent!==true,signedAt:time.time};
+}
+/** The signature of a scan: always at Level 3 without an agent, so a person gave Face ID on the phone that scanned. */
+export function checkScanSignature(input){
+ const result=checkPersonalSignature({...input,minLevel:3});if(!result.human)refuse('SCAN_SIGNATURE_OTHER_REQUEST');
+ return {fingerprint:result.fingerprint,level:3,human:true,signedAt:result.signedAt};
 }
 /**
  * All of a company's side but its own decisions. `start(want)` gives the QR code's link and the
