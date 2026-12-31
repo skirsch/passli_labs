@@ -14,10 +14,10 @@ function answer(text,info,mine,{sealed=info,from=text}={}){
 }
 async function site(t,id='hotel',f){
  f??=await fixture(t);const origin='https://demo-'+id+'.passli.app',at=f.base+'/at/'+id;
- const post=async(path,body,ip='203.0.113.7')=>{const reply=await fetch(at+path,{method:'POST',headers:{'X-Real-IP':ip},body:JSON.stringify(body)}),text=await reply.text();return {status:reply.status,text,data:JSON.parse(text)};};
- const scan=ip=>post(wellKnown,{},ip);
- async function open(ip){const {data:{ticket}}=await scan(ip),claim=b64(randomBytes(32)),ask=(action,body={})=>post(wellKnown+'/'+ticket+action,{claim,...body},ip),{text}=await ask('');return {text,password:(given=login)=>ask('/password',given),send:body=>ask('/answer',body)};}
- function browser({from=origin,ip='203.0.113.7'}={}){let cookie='';return {cookie:()=>cookie,async ask(path,body={}){const reply=await fetch(at+'/api/'+path,{method:'POST',headers:{Origin:from,Cookie:cookie,'X-Real-IP':ip},body:JSON.stringify(body)});cookie=reply.headers.get('set-cookie')?.split(';')[0]??cookie;return {status:reply.status,data:await reply.json()};}};}
+ const post=async(path,body)=>{const reply=await fetch(at+path,{method:'POST',body:JSON.stringify(body)}),text=await reply.text();return {status:reply.status,text,data:JSON.parse(text)};};
+ const scan=()=>post(wellKnown,{});
+ async function open(){const {data:{ticket}}=await scan(),claim=b64(randomBytes(32)),ask=(action,body={})=>post(wellKnown+'/'+ticket+action,{claim,...body}),{text}=await ask('');return {text,password:(given=login)=>ask('/password',given),send:body=>ask('/answer',body)};}
+ function browser({from=origin}={}){let cookie='';return {cookie:()=>cookie,async ask(path,body={}){const reply=await fetch(at+'/api/'+path,{method:'POST',headers:{Origin:from,Cookie:cookie},body:JSON.stringify(body)});cookie=reply.headers.get('set-cookie')?.split(';')[0]??cookie;return {status:reply.status,data:await reply.json()};}};}
  const mine=passkey(origin);
  return {...f,origin,at,info:values[id],mine,scan,open,browser,get:async path=>(await fetch(at+path)).text(),
   async create(page){const {requestId,options}=(await page.ask('passkey/options')).data;return page.ask('passkey/verify',{requestId,response:mine.create(options)});}};
@@ -39,7 +39,7 @@ test('the old address leads to the hotel’s own site, and only a host name of i
 test('a passkey checks the guest in with one approval, and the reservation is the account’s',async t=>{
  const f=await site(t),desktop=f.browser(),made=await f.create(desktop);assert.equal(made.status,200,JSON.stringify(made.data));assert.equal(made.data.passkeys.length,1);
  const {text,send}=await f.open(),asked=JSON.parse(text);
- assert.deepEqual([asked.company,asked.purpose,asked.host,asked.desk,asked.asks.map(ask=>[ask.kind,ask.item,ask.required])],['Quillmere Hotel','Check in','demo-hotel.passli.app','Sign',[['info','name',true],['info','address',true],['info','phone',true],['info','email',false],['passkey',undefined,undefined]]]);assert.deepEqual(asked.asks.at(-1),{kind:'passkey',rp_id:'demo-hotel.passli.app',password:true});
+ assert.deepEqual([asked.company,asked.purpose,asked.host,asked.desk,asked.asks.map(ask=>[ask.kind,ask.item,ask.required])],['Quillmere Hotel','Check in at','demo-hotel.passli.app','Sign',[['info','name',true],['info','address',true],['info','phone',true],['info','email',false],['passkey',undefined,undefined]]]);assert.deepEqual(asked.asks.at(-1),{kind:'passkey',rp_id:'demo-hotel.passli.app',password:true});
  const body=answer(text,f.info(),f.mine),sent=await send(body);assert.equal(sent.status,200,sent.text);assert.match(sent.data.open,/^https:\/\/demo-hotel\.passli\.app\/checked-in\/#[\w-]{43}$/);assert.equal((await send(body)).data.open,sent.data.open,'the phone did not hear back');
  const phone=f.browser(),{stay}=(await phone.ask('arrive',{code:codeOf(sent)})).data;assert.match(stay.title,/^Room \d{3}$/);assert.deepEqual([stay.passkeyMade,stay.info.map(({value})=>value)],[false,['Ada Example','1 Main St, Springfield, CA 90000','+1 555 0100','ada@example.com']]);assert.ok(!phone.cookie().includes(codeOf(sent)));
  assert.equal((await f.browser().ask('arrive',{code:codeOf(sent)})).status,410,'the code works once');assert.equal((await f.browser().ask('state')).data.stay,null,'another visitor sees nothing');for(const code of [undefined,'x',phone.cookie().split('=')[1]])assert.equal((await f.browser().ask('arrive',{code})).status,410);
@@ -64,7 +64,7 @@ test('a wrong name or password checks nobody in, makes nothing, and ends that sc
  for(const wrong of [{...login,password:login.password+'x'},{...login,username:'guest-999999'},{...login,username:'__proto__'}]){const {text,password,send}=await f.open(),reply=await password(wrong);assert.equal(reply.status,400);said.add(reply.text);assert.equal((await password()).status,410,'no second try');assert.equal((await send(answer(text,f.info(),f.mine))).status,410);}
  assert.equal(said.size,1,'nothing says which was wrong');assert.deepEqual((await desktop.ask('state')).data.passkeys,[]);
  // The same limit on the page and from phones.
- for(let at=0;at<10;at++)await f.browser({ip:'198.51.100.'+at}).ask('login',{...login,password:'wrong'});const late=await f.open();assert.equal((await late.password()).status,400);assert.equal((await f.browser().ask('login',login)).status,429);
+ for(let at=0;at<10;at++)await f.browser().ask('login',{...login,password:'wrong'});const late=await f.open();assert.equal((await late.password()).status,400);assert.equal((await f.browser().ask('login',login)).status,429);
  f.advance(10*minute);assert.equal((await f.browser().ask('login',login)).data.login,login.username);
 });
 test('the signature is for exactly this request, this site and this information',async t=>{
@@ -81,9 +81,15 @@ test('the ordinary page checks in without Passli, and takes only made-up logins'
  await guest.ask('join',login);assert.equal((await guest.ask('join',{...login,username:'guest-000001'})).status,409);assert.equal((await f.browser().ask('join',login)).status,409,'a name is for one');
  await f.create(guest);assert.equal((await f.create(guest).catch(()=>({status:409}))).status,409);assert.deepEqual((await guest.ask('logout')).data,{login:null,passkeys:[],stay:null});
 });
-test('everything ends after 30 minutes, a code sooner, and one network can’t take all the room',async t=>{
+test('an address from somebody else shows a check-in, but never takes over the login of this browser',async t=>{
+ const f=await site(t),thief=f.browser();await f.create(thief);const {text,send}=await f.open(),sent=await send(answer(text,f.info(),f.mine)),guest=f.browser();await guest.ask('join',login);
+ const {login:still,stay}=(await guest.ask('arrive',{code:codeOf(sent)})).data;assert.equal(still,login.username);assert.ok(stay);assert.equal((await guest.ask('state')).data.login,login.username);
+});
+test('a wrong answer leaves the page its one open question',async t=>{
+ const f=await site(t),page=f.browser(),first=(await page.ask('passkey/options')).data;assert.equal((await page.ask('passkey/verify',{requestId:'other',response:{}})).status,400);assert.equal((await page.ask('passkey/options')).data.requestId,first.requestId);
+ const asked=(await page.ask('passkey/login-options')).data;assert.equal((await page.ask('passkey/login',{requestId:'other',response:{}})).status,400);assert.equal((await page.ask('passkey/login-options')).data.requestId,asked.requestId);
+});
+test('everything ends after 30 minutes, a code sooner',async t=>{
  const f=await site(t);await f.create(f.browser());const first=await f.open(),sent=await first.send(answer(first.text,f.info(),f.mine));f.advance(5*minute);assert.equal((await f.browser().ask('arrive',{code:codeOf(sent)})).status,410);
  const guest=f.browser();await guest.ask('check-in',f.info());await guest.ask('join',login);f.advance(24*minute);assert.equal((await guest.ask('state')).data.login,login.username);f.advance(6*minute);assert.deepEqual((await guest.ask('state')).data,{login:null,passkeys:[],stay:null},'looking does not keep it longer');
- for(let at=0;at<20;at++)assert.equal((await f.scan('198.51.100.9')).status,200);assert.equal((await f.scan('198.51.100.9')).status,429);assert.equal((await f.scan()).status,200);
- for(let at=0;at<100;at++)assert.equal((await f.browser({ip:'198.51.100.8'}).ask('state')).status,200);assert.equal((await f.browser({ip:'198.51.100.8'}).ask('state')).status,429);assert.equal((await f.browser({ip:'198.51.100.7'}).ask('state')).status,200);
 });

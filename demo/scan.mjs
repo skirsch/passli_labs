@@ -1,5 +1,4 @@
 import {createHash,randomBytes,randomInt} from 'node:crypto';
-import {isIPv4,isIPv6} from 'node:net';
 import {qrSvg} from './qr.mjs';
 import {checkPersonalSignature,createScanDesk,passliTimeKeys} from './native-runtime/packages/scan-request-company.mjs';
 import {createRPPasskeys,ordinaryPasskeyAlgorithms} from './native-runtime/scripts/fedcm/rp-passkeys.mjs';
@@ -10,7 +9,7 @@ import {passkeyCeremony} from './native-runtime/scripts/fedcm/rp-passkey-ceremon
 // The signs of the hotel and the airline are in check-in.mjs. A wire can also be signed in the browser. createScanDesk does the ticket and the encryption.
 // Everything here is only in this process's memory: nothing outlives a restart, and
 // `keep` ends the rest.
-const minute=60000,keep=30*minute,turn=minute,maxScreens=1000,maxScreensOfNetwork=100,maxAccounts=2000,maxChallenges=20;
+const minute=60000,keep=30*minute,turn=minute,maxScreens=1000,maxAccounts=2000,maxChallenges=20;
 const id=(bytes=32)=>randomBytes(bytes).toString('base64url'),digest=value=>createHash('sha256').update(value).digest(),token=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value);
 /** What the bank asks for: Level 1 below $1,000, Level 3 from there. */
 export function wireDetails(value='1000.00'){
@@ -25,34 +24,12 @@ const wireTo='OpenAI',wireAccount='Routing 000000000, account 000123456789';
 const stop=(status,message)=>{throw Object.assign(Error(message),{status,plain:true});};
 export const readBody=async(req,max)=>{let text='';for await(const part of req){text+=part;if(Buffer.byteLength(text)>max)stop(413,'Request too large.');}let value;try{value=JSON.parse(text||'{}');}catch{stop(400,'This is not JSON.');}return value&&typeof value==='object'&&!Array.isArray(value)?value:stop(400,'This is not JSON.');};
 
-/**
- * Where a browser is, as far as its address says: the IPv4 address, or the first half of an
- * IPv6 one. `header` is one that the web server in front always sets itself. Without it the
- * network is unknown: a visitor could write such a header too.
- */
-export function networkOf(req,header=null){
- let address=(req.socket.remoteAddress||'').replace(/^::ffff:/,'');const local=value=>/^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.|169\.254\.)/.test(value)||/^(?:::1$|f[cd]|fe80)/i.test(value);
- if(local(address))address=header?String(req.headers[header]??'').trim().replace(/^::ffff:/,''):'';
- if(!address||local(address))return null;if(isIPv4(address))return address;if(!isIPv6(address))return null;
- const [head,tail='']=address.toLowerCase().split('::'),left=head?head.split(':'):[],right=tail?tail.split(':'):[],all=address.includes('::')?[...left,...Array(Math.max(0,8-left.length-right.length)).fill('0'),...right]:left;
- return all.slice(0,4).map(part=>parseInt(part,16).toString(16)).join(':')+'::/64';
-}
-
-/**
- * Whether two of these are one network. Undefined when it can't be known: one is missing, one is
- * IPv4 and the other IPv6, or they are neighbors on IPv6. A TV and a phone in one home can be all of that.
- */
-export function sameNetwork(a,b){
- if(!a||!b||a.includes(':')!==b.includes(':'))return undefined;if(a===b)return true;if(!a.includes(':'))return false;
- const home=value=>value.split(':').slice(0,4).map((part,at)=>parseInt(part,16)>>(at===3?8:0)).join(':');return home(a)===home(b)?undefined:false;
-}
-
 // The same request in the form that opens the app on every phone that has it, like a pairing
 // code. iPhones learn only after days that https://passli.app/s belongs to Passli; from then on
 // the web link is better, because a phone without Passli gets a page that explains it.
 const appLink=link=>link.replace('https://passli.app/s#','passli:s/');
 
-export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeKeys({now}),addressHeader=null}){
+export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeKeys({now})}){
  // A local preview has no address that a phone can open. Its QR code names the public one.
  const secure=origin.startsWith('https:'),host=secure?new URL(origin).host:'demo.passli.app',cookieName=(secure?'__Host-':'')+'passli-demo-screen';
  const screens=new Map(),logins=new Map(),accounts=new Map(),keys=new Map(),listeners=new Map(),desk=createScanDesk({host,timeKeys,now});
@@ -73,15 +50,14 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
   for(const screen of screens.values())if(screen.account&&!accounts.has(screen.account)){screen.account=null;publish(screen);}
  }
  function screenFor(req,res,kind){
-  const value=cookie(req),mine=token(value)?value:id(),key=digest(mine).toString('hex')+kind,network=networkOf(req,addressHeader);let screen=screens.get(key);
+  const value=cookie(req),mine=token(value)?value:id(),key=digest(mine).toString('hex')+kind;let screen=screens.get(key);
   if(!screen){
-   if(network&&[...screens.values()].filter(other=>other.network===network).length>=maxScreensOfNetwork)stop(429,'Too many demo screens are open on this network. Try again later.');
    // The one that was used longest ago, and that no phone is answering, makes room.
    if(screens.size>=maxScreens)drop([...screens.values()].find(old=>!old.open)??stop(503,'Too many demo screens are open. Try again later.'));
    screen={key,kind,csrf:id(),desk:desks[kind],...(kind==='wire'?{amount:'1000.00',asked:new Map()}:kind==='schwab'?{code:newCode()}:{}),shown:null,before:null,open:null,login:null,result:null,message:'',account:null,registering:null};
   }
   // Use keeps the screen and its cookie; an answer keeps its own end.
-  screens.delete(key);screens.set(key,screen);screen.network=network;screen.ends=now()+keep;
+  screens.delete(key);screens.set(key,screen);screen.ends=now()+keep;
   res.setHeader('Set-Cookie',cookieName+'='+mine+'; HttpOnly; SameSite=Lax; Path=/; Max-Age='+keep/1000+(secure?'; Secure':''));return screen;
  }
  // What a phone gets when it opens the QR code of this screen.
@@ -92,12 +68,12 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
   if(screen.kind==='tv'){
    // The login page opens with a secret, not with the ticket on the screen. Whoever opened the
    // code has it, and that may be somebody who then sends the page on to another person.
-   const login={secret:id(),screen,ends:now()+5*minute,network:code().network,challenges:0,account:null,done:false};screen.login=login;logins.set(login.secret,login);
+   const login={secret:id(),screen,ends:now()+5*minute,challenges:0,account:null,done:false};screen.login=login;logins.set(login.secret,login);
    return {...both,company:'TV Demo',purpose:'Log in to TV Demo',asks:[{kind:'login',url:'https://'+host+'/tv/login/#'+login.secret}],
-    // A phone that can log in inside Passli does it here, without the page. `caller` is its network.
+    // A phone that can log in inside Passli does it here, without the page.
     // Only the passkey made on this page is asked for. Without one, an ID that nobody has says so:
     // an empty list would mean any passkey of this address, also a deleted one or Northstar's.
-    async onPasskey(caller){usable(login);const {requestId,options}=await challenge(login),mine=passkeyOf(screen),near=isNear(login,caller);login.request=requestId;return {challenge:options.challenge,rp_id:options.rpId,allow:[mine?.id??id(16)],...(near===undefined?{}:{same_network:near})};},
+    async onPasskey(){usable(login);const {requestId,options}=await challenge(login),mine=passkeyOf(screen);login.request=requestId;return {challenge:options.challenge,rp_id:options.rpId,allow:[mine?.id??id(16)]};},
     async onLogin({credential}){usable(login);const requestId=login.request;login.request=null;await check(login,{requestId,response:credential});}};
   }
   if(screen.kind==='schwab'){
@@ -114,7 +90,7 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
  /** A QR code is new every minute, works for one phone, and is for this screen. */
  function shownCode(screen){
   if(screen.result||screen.open)return null;
-  if(!screen.shown||screen.shown.at+turn<=now()){let code;code=desk.start(()=>wanted(screen,()=>code));code.at=now();code.network=screen.network;screen.before?.end();screen.before=screen.shown;screen.shown=code;}
+  if(!screen.shown||screen.shown.at+turn<=now()){let code;code=desk.start(()=>wanted(screen,()=>code));code.at=now();screen.before?.end();screen.before=screen.shown;screen.shown=code;}
   return screen.shown;
  }
  function view(screen){
@@ -134,9 +110,6 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
  const passkeyOf=screen=>screen.account&&accounts.has(screen.account)?[...keys.values()].find(({account})=>account===screen.account):undefined;
  function forget(account){accounts.delete(account);for(const [key,value] of keys)if(value.account===account)keys.delete(key);}
  function loggedIn(login){const {screen}=login;login.done=true;screen.open?.end();screen.open=null;screen.login=null;screen.result={account:login.account,ends:Math.min(now()+keep,accounts.get(login.account)?.ends??0)};publish(screen);}
- // The screen counts from when it showed the code. If it changed its address since then, both must
- // say the same. Undefined when it can't be known: the phone warns only for false.
- const isNear=(login,network)=>{const was=sameNetwork(login.network,network);return was===sameNetwork(login.screen.network,network)?was:undefined;};
  function usable(login){
   if(logins.get(login.secret)!==login||login.ends<=now())stop(410,'This login ended. Scan the QR code on the TV again.');
   if(login.done)stop(409,'This passkey was used already. Look at the TV.');
@@ -146,7 +119,7 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
   try{return await passkeys.verify(answer,owner,null);}
   catch(error){if(error.plain)throw error;stop(400,error.code==='PASSKEY_NOT_REGISTERED'?'TV Demo does not know this passkey. Create a new one on its page.':'The passkey could not be checked. Try again.');}
  }
- // One scan and one passkey: nothing more is asked, on any network.
+ // One scan and one passkey: nothing more is asked.
  async function check(login,answer){
   const done=await verified(answer,login.secret);usable(login);login.account=done.account;loggedIn(login);
  }
@@ -174,7 +147,7 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
    const send=(status,text)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(text);return true;},json=(status,value)=>send(status,JSON.stringify(value));
    try{
     sweep();
-    if(phone){if(req.method!=='POST')return json(405,{error:'Method not allowed.'});const {status,body}=await desk.phone(path,await readBody(req,65536),networkOf(req,addressHeader));return send(status,body);}
+    if(phone){if(req.method!=='POST')return json(405,{error:'Method not allowed.'});const {status,body}=await desk.phone(path,await readBody(req,65536));return send(status,body);}
     const url=new URL(req.url,origin),ownPage=()=>{if(req.method!=='POST')stop(405,'Method not allowed.');if(req.headers.origin!==origin)stop(403,'Open this page again.');};
     if(path.startsWith('/api/scan/login/')){ownPage();return json(200,await loginCall(req,path,await readBody(req,32768)));}
     const kind=url.searchParams.get('demo');if(!Object.hasOwn(desks,kind))stop(404,'Not found.');

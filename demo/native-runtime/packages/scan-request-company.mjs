@@ -1,6 +1,6 @@
 import {createDecipheriv,createHash,createPrivateKey,createPublicKey,diffieHellman,generateKeyPairSync,hkdfSync,randomBytes,timingSafeEqual,verify} from 'node:crypto';
 
-// The company's half of a scan request (docs/specs/identity/scan_request.md): makes its
+// The company's half of a scan request (https://passli.app/developers/signs): makes its
 // key, opens the sealed answer and checks the personal signature in it. Only node:crypto,
 // so a company's server needs nothing else.
 const domain='passli:scan-request:v1',refuse=code=>{throw Object.assign(Error(code),{code});};
@@ -87,7 +87,7 @@ function signed(publicKey,message,signature){try{return publicKey.length===2592&
  * values of https://api.passli.app/api/official-key: anybody can make a key and write "Level 3",
  * and only Passli's time stamp says that the key and the level are Passli's. `agent`: an AI agent of
  * the user signed by itself; then `level` is the agent's. The caller checks that the request is its own, not
- * expired, and not used before. A request with "human" is refused here: packages/authz-verify checks those.
+ * expired, and not used before. A request with "human" is refused here.
  */
 export function checkPersonalSignature({requestText,origin,signature:file,timeKeys,minLevel=3}){
  if(file?.format!=='passli-official-signature-v2'||typeof file.statement!=='string'||typeof file.time?.statement!=='string')refuse('SCAN_SIGNATURE_MISSING');
@@ -120,7 +120,7 @@ export function checkScanSignature(input){
  *
  * With onPasskey and onLogin, a request that only asks for a login works inside the app, without
  * the login page. onPasskey(caller) gives the site's own WebAuthn challenge: {challenge, rp_id,
- * allow?, same_network?}. onLogin({credential, caller}) gets the browser's AuthenticationResponseJSON,
+ * allow?}. onLogin({credential, caller}) gets the browser's AuthenticationResponseJSON,
  * checks it like any login, and gives nothing: the screen is logged in. A site can give {number}
  * instead, for the user to type on the screen. It protects against somebody who sends the user the
  * QR code of their own screen, to get it logged in as the user. It is off unless the site gives one. We recommend it
@@ -138,11 +138,8 @@ export function checkScanSignature(input){
  * nothing personal). It gives null for a wrong name or password, and {open} with a page of this site when the
  * login needs another step there. One try for each scan. Only then can an answer have a new passkey: isNew,
  * with that userId. Save it only if its id is still free.
- * `caller` is what the server passes to `phone`, such as the network that the phone is on.
- * same_network: true or false only where the site knows both. With false the phone says "This TV is
- * not on your network.", or "This screen ..." unless `desk` has the word TV. Leave it out when an address is not known, or one is IPv4 and
- * the other IPv6, or two IPv6 networks share their first 56 bits: a TV and a phone in one home can
- * differ like that.
+ * `caller` is what the server passes to `phone`, such as the phone's address. Without it nobody is counted, and
+ * one person can use up all open scans of a sign. Pass an IPv6 address by its first 48 bits.
  */
 export function createScanDesk({host,timeKeys,now=Date.now,showFor=75000,answerIn=300000,maxTickets=5000,sign=null,maxScansOfCaller=20,maxAnswersOfCaller=200}){
  const tickets=new Map(),reply=(status,body={})=>({status,body:typeof body==='string'?body:JSON.stringify(body)});

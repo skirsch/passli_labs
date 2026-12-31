@@ -5,8 +5,7 @@ import {generateKeyPairSync,randomBytes,sign} from 'node:crypto';
 import jsQR from 'jsqr';
 import {createDemo} from '../server.mjs';
 import {b64,box,fixture as anyFixture,minute,origin,passkey,sha} from './scan-support.mjs';
-import {networkOf,wireDetails} from '../scan.mjs';
-import {checkNetworks} from '../scripts/check-networks.mjs';
+import {wireDetails} from '../scan.mjs';
 import {passliTimeKeys} from '../native-runtime/packages/scan-request-company.mjs';
 import {qrSvg} from '../qr.mjs';
 
@@ -95,13 +94,8 @@ test('the pages load without inline code, and the start page has both examples o
  for(const path of ['/scan.js','/tv-login.js','/scan-passkey.js'])assert.match((await fetch(f.base+path)).headers.get('content-type'),/javascript/);
  assert.equal((await fetch(f.base+'/tv/phone/?ticket=old',{redirect:'manual'})).headers.get('location'),'/tv/');
 });
-test('an address counts as the same network by its first half, and a visitor’s own header for nothing',()=>{
- const at=(remoteAddress,value)=>networkOf({socket:{remoteAddress},headers:{'x-real-ip':value}},'x-real-ip');
- assert.equal(at('127.0.0.1','203.0.113.7'),'203.0.113.7');assert.equal(at('::1','2001:db8:1:2:aaaa::1'),at('::1','2001:db8:1:2::9'));assert.notEqual(at('::1','2001:db8:1:3::1'),at('::1','2001:db8:1:2::1'));assert.equal(at('::1','2001:db8::1'),at('::1','2001:db8::2'));for(const value of ['10.0.0.1','fd00::1','x',undefined])assert.equal(at('127.0.0.1',value),null,String(value));assert.equal(at('198.51.100.9','203.0.113.7'),'198.51.100.9','a direct visitor’s header counts for nothing');
-});
-test('a page left open keeps its screen, and one visitor does not push out the others',async t=>{
+test('a page left open keeps its screen',async t=>{
  const f=await fixture(t),page=f.screen('wire'),{csrf}=await page.state();for(let i=0;i<4;i++){f.advance(20*minute);const reply=await page.ask('state');assert.match(reply.headers.get('set-cookie'),/Max-Age=1800/);assert.equal(reply.data.csrf,csrf);}
- for(let i=0;i<100;i++)assert.equal((await f.screen('wire','198.51.100.9').ask('state')).status,200);assert.equal((await f.screen('wire','198.51.100.9').ask('state')).status,429);assert.equal((await page.state()).csrf,csrf);
 });
 test('rows of the older TV demo still end by themselves',async t=>{
  const {DatabaseSync}=await import('node:sqlite'),{mkdtempSync,rmSync}=await import('node:fs'),{tmpdir}=await import('node:os'),{join}=await import('node:path'),folder=mkdtempSync(join(tmpdir(),'demo-tv-')),file=join(folder,'demo.sqlite');
@@ -110,8 +104,8 @@ test('rows of the older TV demo still end by themselves',async t=>{
 });
 
 // What the Passli app does after a scan: one login.
-async function inApp(f,tv,mine,at){
- await tv.ask('restart',{});const phone=f.newPhone(at),ticket=f.ticketOf(await tv.state());await phone.ask(ticket);const asked=(await phone.ask(ticket,'passkey')).data;
+async function inApp(f,tv,mine){
+ await tv.ask('restart',{});const phone=f.newPhone(),ticket=f.ticketOf(await tv.state());await phone.ask(ticket);const asked=(await phone.ask(ticket,'passkey')).data;
  const {id,response:{clientDataJSON,authenticatorData,signature,userHandle}}=mine.get({challenge:asked.challenge}),credential={id,clientDataJSON,authenticatorData,signature,userHandle};
  return {phone,ticket,asked,credential,send:(change={})=>phone.ask(ticket,'login',{credential:{...credential,...change}})};
 }
@@ -119,23 +113,9 @@ test('one scan logs the TV in with the passkey of the page, and makes no account
  const f=await fixture(t),mine=passkey(),tv=f.screen('tv');await tv.state();
  mine.create({user:{id:b64('somebody')},challenge:'x'});const none=await inApp(f,tv,mine);assert.equal(none.asked.allow.length,1,'an ID that nobody has: the phone then says that there is no passkey');assert.notEqual(none.asked.allow[0],none.credential.id);const refused=await none.send();assert.equal(refused.status,400);assert.match(refused.data.error,/does not know this passkey/);assert.equal((await none.phone.ask(none.ticket,'account',{request_hash:'0'.repeat(64)})).status,410);assert.equal((await tv.state()).state,'opened');
  await tv.ask('restart',{});const own=passkey(),made=await createPasskey(tv,own);assert.equal(made.status,200,made.text);
- const first=await inApp(f,tv,own);assert.deepEqual([first.asked.rp_id,first.asked.same_network,first.asked.allow],['demo.passli.app',true,[made.data.passkey]]);
+ const first=await inApp(f,tv,own);assert.deepEqual(first.asked,{challenge:first.asked.challenge,rp_id:'demo.passli.app',allow:[made.data.passkey]});
  assert.deepEqual((await first.send()).data,{done:true});assert.equal((await tv.state()).state,'done');assert.equal((await first.send()).status,410,'once');
- const far=await inApp(f,tv,own,'198.51.100.9');assert.equal(far.asked.same_network,false);assert.deepEqual((await far.send()).data,{done:true});
  assert.equal((await tv.ask('passkey/delete',{})).data.state,'waiting','deleting the passkey logs the TV out');
-});
-test('the phone hears "another network" only where that is known',async t=>{
- const f=await fixture(t),mine=passkey(),near='2001:db8:1:2::7',of=async(screenAt,phoneAt,fixed=f)=>{const tv=fixed.screen('tv',screenAt);await tv.state();return (await inApp(fixed,tv,mine,phoneAt)).asked;};mine.create({user:{id:b64('somebody')},challenge:'x'});
- for(const [tv,phone,same] of [['203.0.113.7','203.0.113.7',true],['203.0.113.7','198.51.100.9',false],[near,'2001:db8:1:2:aaaa::1',true],[near,'2001:db8:2:2::7',false],[near,'2001:db8:1:102::7',false]])assert.equal((await of(tv,phone)).same_network,same,tv+' '+phone);
- // One home can have a TV on IPv4 and a phone on IPv6. An address that is missing or changed says nothing either.
- for(const [tv,phone] of [['203.0.113.7',near],[near,'203.0.113.7'],[near,'2001:db8:1:3::7'],['203.0.113.7','10.0.0.4'],['','203.0.113.7']])assert.equal('same_network' in await of(tv,phone),false,tv+' '+phone);
- // The TV changes its address after the scan: the first one still counts.
- for(const [first,later,same] of [['203.0.113.7','198.51.100.9',undefined],['198.51.100.9','203.0.113.7',undefined],['198.51.100.9','198.51.100.10',false],['198.51.100.9','',undefined]]){let at=first;const moved=f.screen('tv',()=>at);await moved.state();const phone=f.newPhone('203.0.113.7'),ticket=f.ticketOf(await moved.state());await phone.ask(ticket);at=later;await moved.state();assert.equal((await phone.ask(ticket,'passkey')).data.same_network,same,first+' '+later);}
- const plain=await fixture(t,{addressHeader:null});assert.equal('same_network' in await of('203.0.113.7','198.51.100.9',plain),false,'no header is set');
- // The check of the README. A TV that sends the header itself counts only where the web server lets it.
- const check=(options,where=f)=>checkNetworks(where.base,options).then(({networks})=>networks);
- assert.equal(await check({headers:{'X-Real-IP':'203.0.113.7'}}),'same');assert.equal(await check({headers:{'X-Real-IP':'203.0.113.7'},forge:'X-Real-IP'}),'different','a header that is not overwritten is found');assert.equal(await check({},plain),'unknown');
- const {ticket:shown}=await checkNetworks(f.base,{tvOnly:true,headers:{'X-Real-IP':'203.0.113.7'}});assert.equal(await check({ticket:shown,headers:{'X-Real-IP':'198.51.100.9'}}),'different');
 });
 test('a wrong signature logs nobody in, and leaves the TV free to try again',async t=>{
  const f=await fixture(t),mine=passkey(),tv=f.screen('tv');await tv.state();await createPasskey(tv,mine);

@@ -95,7 +95,7 @@ browsers paired with Passli recently.
 | `model.mjs` | Explicit setup/link/register/unlink/session state transitions |
 | `pii.mjs` | Origin-bound disclosure validation, exact approved fields and delivery-token checks |
 | `passli.mjs` | S256 PKCE, signed assertion verification and live provider authorization; single-use verified TLS requests |
-| `edge-worker.mjs` | Demo-only edge forwarding to a configured HTTPS origin; with the secret `EDGE_KEY` it also says who visits |
+| `edge-worker.mjs` | Demo-only edge forwarding to a configured HTTPS origin |
 | `test/` | HTTP journeys, denial cases, concurrency, persistence and protocol checks |
 
 ## Reference boundaries
@@ -295,29 +295,6 @@ the signature, as it would for any website.
   the password manager with `PublicKeyCredential.signalUnknownCredential`, where the browser has
   that. A scan logs in with that passkey and never makes one. `/tv/login/` is for a phone that
   can't log in inside the app.
-- `DEMO_ADDRESS_HEADER` names the header in which the web server in front gives the visitor's
-  address, for example `X-Real-IP`. Set it only if that server always overwrites the header.
-  Without it, networks are unknown, and a TV login never shows "This TV is not on your network."
-  Behind a CDN the header must carry the visitor's address, not the CDN's: otherwise strangers
-  count as one network, or one home as two. On demo.passli.app, `edge-worker.mjs` sends the address
-  in `X-Passli-Visitor` with the secret `EDGE_KEY` in `X-Passli-Edge-Key`. The web server gives the
-  demo `X-Real-IP` only if that key is right, and otherwise removes the header, so networks are
-  unknown. Never put the key in this repository.
-  Check it after setting it, from the `demo` folder:
-  1. In the web server's settings, see that it always overwrites the header for the demo.
-  2. Same network: `node scripts/check-networks.mjs https://demo.passli.app` says `same`.
-     `unknown` means that the header isn't set or isn't named right, or that this computer
-     changed between IPv4 and IPv6 during the check: then run it again.
-  3. Two networks: `node scripts/check-networks.mjs https://demo.passli.app --tv` prints a
-     command. Run it within a minute on a computer elsewhere. It says `different`. If it says
-     `unknown`, one of them has an IPv6 address and the other an IPv4 one: those can't be
-     compared, so try another computer.
-  4. A visitor's own header counts for nothing: step 2 with `--forge X-Real-IP`, or the name of
-     your header, still says `same`.
-  5. With an iPhone: scan `/tv/` once on the same Wi-Fi, where no line about the network shows,
-     and once with the phone's Wi-Fi off: "This TV is not on your network."
-
-  A phone with a VPN or iCloud Private Relay is on another network by its address, also at home.
 - Everything is only in memory and deleted after 30 minutes at most.
 - On a local address a phone can't answer. The tests play the phone.
 

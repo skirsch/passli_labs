@@ -10,12 +10,12 @@ import {freshWorld,expire,publicState,act,random,authorizedAccount} from './mode
 import {version} from './version.mjs';
 import {createPassli} from './passli.mjs';
 import {createCheckIns} from './check-in.mjs';
-import {createScan,networkOf,readBody} from './scan.mjs';
+import {createScan,readBody} from './scan.mjs';
 import {validatePiiRelease,validateDelivery,publicRelease} from './pii.mjs';
 
 const bodyCheckoutAction=text=>{try{return /^(checkout-|cart|purchase)/.test(JSON.parse(text).action)}catch{return false}};
 const here=dirname(fileURLToPath(import.meta.url));
-export function createDemo({origin='http://127.0.0.1:18766',database=':memory:',now=Date.now,mode='walkthrough',provider,publicPrefix='',cleanupInterval=15000,nativeIdentity=null,timeKeys,addressHeader=process.env.DEMO_ADDRESS_HEADER?.toLowerCase()||null}={}) {
+export function createDemo({origin='http://127.0.0.1:18766',database=':memory:',now=Date.now,mode='walkthrough',provider,publicPrefix='',cleanupInterval=15000,nativeIdentity=null,timeKeys}={}) {
   if (!['real','walkthrough'].includes(mode)) throw Error('Unknown demo mode.');
   const passli=mode==='real'?(provider || createPassli({origin})):null;
   const secure=new URL(origin).protocol === 'https:',cookieName=(secure?'__Host-':'')+(mode==='real'?'northstar-demo':'northstar-walkthrough');
@@ -55,8 +55,8 @@ export function createDemo({origin='http://127.0.0.1:18766',database=':memory:',
   const files=new Map([['/northstar/', ['index.html','text/html; charset=utf-8']],['/privacy',['privacy.html','text/html; charset=utf-8']],['/terms',['terms.html','text/html; charset=utf-8']],['/native-northstar.js',['native-northstar.js','text/javascript; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/style.css',['style.css','text/css; charset=utf-8']],['/passli-mark.svg',['passli-mark.svg','image/svg+xml']]].map(([url,[file,type]])=>[url,{body:readFileSync(resolve(here,'public',file)),type}]));
   for(const [path,file,type] of [['/','selector.html','text/html; charset=utf-8'],['/tv/','tv.html','text/html; charset=utf-8'],['/schwab/','schwab.html','text/html; charset=utf-8'],['/wire/','wire.html','text/html; charset=utf-8'],['/suite.css','suite.css','text/css; charset=utf-8'],['/tv/login/','tv-login.html','text/html; charset=utf-8'],['/scan.js','scan.js','text/javascript; charset=utf-8'],['/tv-login.js','tv-login.js','text/javascript; charset=utf-8']])files.set(path,{body:readFileSync(resolve(here,'public',file)),type});
   const native=nativeIdentity?createNativeNorthstar({db,origin,config:nativeIdentity,version,now}):null;
-  const checkIns=createCheckIns({origin,version,now,readBody,networkOf:req=>networkOf(req,addressHeader)}),checkInSweep=setInterval(checkIns.sweep,5000);checkInSweep.unref();
-  const scan=createScan({mode,origin,now,addressHeader,...(timeKeys?{timeKeys}:{})});
+  const checkIns=createCheckIns({origin,version,now,readBody}),checkInSweep=setInterval(checkIns.sweep,5000);checkInSweep.unref();
+  const scan=createScan({mode,origin,now,...(timeKeys?{timeKeys}:{})});
   for(const file of files.values())if(file.type.startsWith('text/html'))file.body=Buffer.from(file.body.toString().replaceAll('{{DEMO_VERSION}}',version));
   if(publicPrefix)files.get('/').body=files.get('/northstar/').body;
   let swept=0;const rates=new Map(),checkoutJobs=new Set();

@@ -8,16 +8,16 @@ export function box(part,text,theirs,plain){
  cipher.setAAD(Buffer.from(JSON.stringify(['passli:scan-request:v1',part,hash])));const body=Buffer.concat([cipher.update(typeof plain==='string'?plain:JSON.stringify(plain)),cipher.final(),cipher.getAuthTag()]);
  return {key,nonce:nonce.toString('hex'),ciphertext:body.toString('hex')};
 }
-export async function fixture(t,{timeKeys=async()=>[],addressHeader='x-real-ip'}={}){
- let clock=Date.now();const server=createDemo({mode:'real',origin,provider:{begin(){},complete(){},status(){}},now:()=>clock,timeKeys,addressHeader});server.listen(0,'127.0.0.1');await once(server,'listening');const base='http://127.0.0.1:'+server.address().port;
+export async function fixture(t,{timeKeys=async()=>[]}={}){
+ let clock=Date.now();const server=createDemo({mode:'real',origin,provider:{begin(){},complete(){},status(){}},now:()=>clock,timeKeys});server.listen(0,'127.0.0.1');await once(server,'listening');const base='http://127.0.0.1:'+server.address().port;
  t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
  const read=async response=>{const text=await response.text();let data;try{data=JSON.parse(text);}catch{}return {status:response.status,text,data,headers:response.headers};};
- function screen(kind,at='203.0.113.7'){let cookie='',csrf='';const ask=async(path,body,headers={})=>{const result=await read(await fetch(base+'/api/scan/'+path+(path.includes('?')?'&':'?')+'demo='+kind,{method:body===undefined?'GET':'POST',headers:{Cookie:cookie,'X-Real-IP':typeof at==='function'?at():at,...(body===undefined?{}:{Origin:origin,'Content-Type':'application/json','X-Demo-CSRF':csrf}),...headers},...(body===undefined?{}:{body:JSON.stringify(body)})}));cookie=result.headers.get('set-cookie')?.split(';')[0]??cookie;csrf=result.data?.csrf??csrf;return result;};
+ function screen(kind){let cookie='',csrf='';const ask=async(path,body,headers={})=>{const result=await read(await fetch(base+'/api/scan/'+path+(path.includes('?')?'&':'?')+'demo='+kind,{method:body===undefined?'GET':'POST',headers:{Cookie:cookie,...(body===undefined?{}:{Origin:origin,'Content-Type':'application/json','X-Demo-CSRF':csrf}),...headers},...(body===undefined?{}:{body:JSON.stringify(body)})}));cookie=result.headers.get('set-cookie')?.split(';')[0]??cookie;csrf=result.data?.csrf??csrf;return result;};
   return {ask,state:async()=>(await ask('state')).data,cookie:()=>cookie};}
  const ticketOf=state=>new URL(state.qr,origin).searchParams.get('ticket');
- const phone=(claim,at='203.0.113.7')=>({ask:async(ticket,action='',body={})=>read(await fetch(base+'/.well-known/passli-request/'+ticket+(action?'/'+action:''),{method:'POST',headers:{'X-Real-IP':at},body:JSON.stringify({claim,...body})}))});
- const login=async(path,body,{from=origin,at='203.0.113.7',held=''}={})=>read(await fetch(base+'/api/scan/login/'+path,{method:'POST',headers:{Origin:from,Cookie:held,'X-Real-IP':at,'Content-Type':'application/json'},body:JSON.stringify(body)}));
- return {server,base,screen,phone,login,ticketOf,advance:ms=>{clock+=ms;},newPhone:at=>phone(b64(randomBytes(32)),at)};
+ const phone=claim=>({ask:async(ticket,action='',body={})=>read(await fetch(base+'/.well-known/passli-request/'+ticket+(action?'/'+action:''),{method:'POST',body:JSON.stringify({claim,...body})}))});
+ const login=async(path,body,{from=origin,held=''}={})=>read(await fetch(base+'/api/scan/login/'+path,{method:'POST',headers:{Origin:from,Cookie:held,'Content-Type':'application/json'},body:JSON.stringify(body)}));
+ return {server,base,screen,phone,login,ticketOf,advance:ms=>{clock+=ms;},newPhone:()=>phone(b64(randomBytes(32)))};
 }
 // A passkey in software: ES256, attestation "none".
 export function passkey(at=origin){
