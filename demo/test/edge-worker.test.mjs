@@ -16,4 +16,5 @@ test('each company is reached only by its own host name',async t=>{
   assert.deepEqual(await go('https://demo-airlines.passli.app/.well-known/passli-sign.json'),[200,'https://server.example/_demo/at/airlines/.well-known/passli-sign.json']);
   for(const path of ['/at/hotel/','/AT/hotel/','/%61t/hotel/','//at/hotel/','/at%2fhotel/','/at'])assert.deepEqual(await go('https://demo.passli.app'+path),[404,null],path);
   assert.deepEqual(await go('https://demo.passli.app/attic'),[200,'https://server.example/_demo/attic']);assert.deepEqual(await go('https://demo.passli.app/%zz'),[400,null]);
+  for(const path of ['/x%20y','/x%0d%0aHost:','/x%00','/x%7f'])for(const host of ['demo','demo-hotel'])assert.deepEqual(await go('https://'+host+'.passli.app'+path),[400,null],path);
 });

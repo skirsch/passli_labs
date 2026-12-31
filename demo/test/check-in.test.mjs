@@ -89,6 +89,9 @@ test('a wrong answer leaves the page its one open question',async t=>{
  const f=await site(t),page=f.browser(),first=(await page.ask('passkey/options')).data;assert.equal((await page.ask('passkey/verify',{requestId:'other',response:{}})).status,400);assert.equal((await page.ask('passkey/options')).data.requestId,first.requestId);
  const asked=(await page.ask('passkey/login-options')).data;assert.equal((await page.ask('passkey/login',{requestId:'other',response:{}})).status,400);assert.equal((await page.ask('passkey/login-options')).data.requestId,asked.requestId);
 });
+test('only a few passwords are checked at once',async t=>{
+ const f=await site(t),page=f.browser();await page.ask('join',login);const all=await Promise.all(Array.from({length:12},(_,at)=>f.browser().ask('login',{username:'guest-90000'+at%10,password:'x'}))),seen=new Set(all.map(({status})=>status));assert.ok(seen.has(503));assert.ok([...seen].every(status=>[400,503].includes(status)));assert.equal((await f.browser().ask('login',login)).data.login,login.username);
+});
 test('everything ends after 30 minutes, a code sooner',async t=>{
  const f=await site(t);await f.create(f.browser());const first=await f.open(),sent=await first.send(answer(first.text,f.info(),f.mine));f.advance(5*minute);assert.equal((await f.browser().ask('arrive',{code:codeOf(sent)})).status,410);
  const guest=f.browser();await guest.ask('check-in',f.info());await guest.ask('join',login);f.advance(24*minute);assert.equal((await guest.ask('state')).data.login,login.username);f.advance(6*minute);assert.deepEqual((await guest.ask('state')).data,{login:null,passkeys:[],stay:null},'looking does not keep it longer');

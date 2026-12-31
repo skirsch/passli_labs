@@ -9,6 +9,8 @@ export default {
     if(upstream.protocol!=='https:')return new Response('HTTPS origin required',{status:503});
     // Under another host name, a company's pages are not there.
     const company=companies[incoming.hostname];let plain;try{plain=decodeURIComponent(incoming.pathname);}catch{return new Response('Bad address',{status:400});}
+    // No page here has a space or a control character in its address.
+    if(/[\x00-\x20\x7f]/.test(plain))return new Response('Bad address',{status:400});
     if(!company&&/^\/+at(?:\/|$)/i.test(plain))return new Response('Not found',{status:404});
     upstream.pathname=upstream.pathname.replace(/\/$/,'')+(company?'/at/'+company:'')+incoming.pathname;
     upstream.search=incoming.search;

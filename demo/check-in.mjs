@@ -12,7 +12,7 @@ import {passkeyCeremony} from './native-runtime/scripts/fedcm/rp-passkey-ceremon
 // passkey or with a saved password that becomes one. Everybody else comes to the ordinary page.
 // Each company is a site of its own, with its own host name, passkeys and passwords. Everything here is
 // only in this process's memory, for 30 minutes at most.
-const minute=60000,keep=30*minute,codeFor=5*minute,most=2000,mostTries=10,mostKeys=5;
+const minute=60000,keep=30*minute,codeFor=5*minute,most=2000,mostTries=10,mostChecks=4,mostKeys=5;
 const input=(name,label,more={})=>({name,label,autocomplete:'off',...more});
 const items={
  name:{label:'Full name',inputs:[input('fullName','Full name',{autocomplete:'name'})]},
@@ -43,7 +43,7 @@ export function createCheckIn({company,origin,host,home='/',version='',now=Date.
  const secure=origin.startsWith('https:'),cookieName=(secure?'__Host-':'')+'passli-demo-'+company.id,site='https://'+host;
  // `pages` are browsers, under the hash of their cookie. `codes` are the end pages that a phone may open once.
  // `accounts` are {id, username?, salt?, hash?, booking, ends}, and `keys` the public keys of their passkeys.
- const pages=new Map(),codes=new Map(),accounts=new Map(),keys=new Map(),tries=new Map();
+ const pages=new Map(),codes=new Map(),accounts=new Map(),keys=new Map(),tries=new Map();let checking=0;
  const forget=id=>{accounts.delete(id);for(const [key,value] of keys)if(value.account===id)keys.delete(key);};
  const old=map=>{for(const [key,value] of map)if(value.ends<=now())map.delete(key);};
  function sweep(){for(const account of [...accounts.values()])if(account.ends<=now())forget(account.id);old(pages);old(codes);old(tries);for(const page of pages.values()){if(page.stay?.ends<=now())page.stay=null;if(page.account&&!accounts.has(page.account))page.account=null;}desk.sweep();}
@@ -60,11 +60,12 @@ export function createCheckIn({company,origin,host,home='/',version='',now=Date.
   }}});
 
  // A name and a password, on the page or from a phone: the same check and the same limits.
- function count(key,max){const seen=tries.get(key);if(!seen){put(tries,key,{count:1,ends:now()+10*minute});return;}if(++seen.count>max)stop(429,'Too many tries. Try again in ten minutes.');}
+ function count(key,max){const seen=tries.get(key);if(!seen){if(tries.size>=most)stop(503,'The demo is busy. Try again in a few minutes.');put(tries,key,{count:1,ends:now()+10*minute});return;}if(++seen.count>max)stop(429,'Too many tries. Try again in ten minutes.');}
  async function passwordOf(username,password){
   if(typeof username!=='string'||typeof password!=='string'||!username||username.length>200||!password||password.length>200)return null;
-  count('name '+username,mostTries);
-  const account=byName(username),hash=await hashOf(password,account?.salt??'none');
+  if(checking>=mostChecks)stop(503,'The demo is busy. Try again.');
+  count('name '+username,mostTries);checking++;
+  let hash;const account=byName(username);try{hash=await hashOf(password,account?.salt??'none');}finally{checking--;}
   return account?.hash&&timingSafeEqual(hash,account.hash)&&accounts.has(account.id)?account:null;
  }
 

@@ -296,6 +296,8 @@ the signature, as it would for any website.
   that. A scan logs in with that passkey and never makes one. `/tv/login/` is for a phone that
   can't log in inside the app.
 - Everything is only in memory and deleted after 30 minutes at most.
+- The demo knows no addresses of its visitors, so one visitor with a program can use up all its places for a while.
+  A real site limits this for each caller.
 - On a local address a phone can't answer. The tests play the phone.
 
 The older TV login with Sign in with Passli and remembered TVs is gone. The rows in its
