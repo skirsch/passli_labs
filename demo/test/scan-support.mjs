@@ -20,9 +20,9 @@ export async function fixture(t,{timeKeys=async()=>[],addressHeader='x-real-ip'}
  return {server,base,screen,phone,login,ticketOf,advance:ms=>{clock+=ms;},newPhone:at=>phone(b64(randomBytes(32)),at)};
 }
 // A passkey in software: ES256, attestation "none".
-export function passkey(){
+export function passkey(at=origin){
  const pair=generateKeyPairSync('ec',{namedCurve:'P-256'}),jwk=pair.publicKey.export({format:'jwk'}),id=randomBytes(16);let handle,count=0;
- const client=(type,challenge)=>Buffer.from(JSON.stringify({type,challenge,origin,crossOrigin:false})),data=(flags,rest=Buffer.alloc(0))=>{const counter=Buffer.alloc(4);counter.writeUInt32BE(++count);return Buffer.concat([sha('demo.passli.app'),Buffer.from([flags]),counter,rest]);};
+ const client=(type,challenge)=>Buffer.from(JSON.stringify({type,challenge,origin:at,crossOrigin:false})),data=(flags,rest=Buffer.alloc(0))=>{const counter=Buffer.alloc(4);counter.writeUInt32BE(++count);return Buffer.concat([sha(new URL(at).hostname),Buffer.from([flags]),counter,rest]);};
  return {publicKey:b64(pair.publicKey.export({format:'der',type:'spki'})),
   create(options){handle??=options.user.id;const cose=Buffer.concat([Buffer.from('a5010203262001215820','hex'),Buffer.from(jwk.x,'base64url'),Buffer.from('225820','hex'),Buffer.from(jwk.y,'base64url')]),auth=data(0x45,Buffer.concat([Buffer.alloc(16),Buffer.from([0,16]),id,cose]));
    return {id:b64(id),rawId:b64(id),type:'public-key',clientExtensionResults:{},response:{clientDataJSON:b64(client('webauthn.create',options.challenge)),transports:['internal'],attestationObject:b64(Buffer.concat([Buffer.from('a363666d74646e6f6e656761747453746d74a068617574684461746158','hex'),Buffer.from([auth.length]),auth]))}};},

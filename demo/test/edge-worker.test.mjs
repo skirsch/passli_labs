@@ -20,3 +20,10 @@ test('without the key or the address, and out of the demo\'s folder, nothing is 
     assert.deepEqual(['X-Passli-Visitor','X-Passli-Edge-Key','X-Real-IP'].map(name=>request.headers.get(name)),[null,null,null]);
   }
 });
+test('each company is reached only by its own host name',async t=>{
+  let seen=null;t.mock.method(globalThis,'fetch',async request=>{seen=request.url;return new Response('ok');});const go=async url=>{seen=null;const response=await worker.fetch(new Request(url),{DEMO_UPSTREAM:'https://server.example/_demo'});return [response.status,seen];};
+  assert.deepEqual(await go('https://demo-hotel.passli.app/check-in/?place=lobby'),[200,'https://server.example/_demo/at/hotel/check-in/?place=lobby']);
+  assert.deepEqual(await go('https://demo-airlines.passli.app/.well-known/passli-sign.json'),[200,'https://server.example/_demo/at/airlines/.well-known/passli-sign.json']);
+  for(const path of ['/at/hotel/','/AT/hotel/','/%61t/hotel/','//at/hotel/','/at%2fhotel/','/at'])assert.deepEqual(await go('https://demo.passli.app'+path),[404,null],path);
+  assert.deepEqual(await go('https://demo.passli.app/attic'),[200,'https://server.example/_demo/attic']);assert.deepEqual(await go('https://demo.passli.app/%zz'),[400,null]);
+});

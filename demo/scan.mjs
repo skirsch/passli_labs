@@ -1,14 +1,13 @@
 import {createHash,randomBytes,randomInt} from 'node:crypto';
 import {isIPv4,isIPv6} from 'node:net';
 import {qrSvg} from './qr.mjs';
-import {createHotel} from './hotel.mjs';
 import {checkPersonalSignature,createScanDesk,passliTimeKeys} from './native-runtime/packages/scan-request-company.mjs';
 import {createRPPasskeys,ordinaryPasskeyAlgorithms} from './native-runtime/scripts/fedcm/rp-passkeys.mjs';
 import {passkeyCeremony} from './native-runtime/scripts/fedcm/rp-passkey-ceremony.mjs';
 
-// Four demos on one kind of request: a screen shows a QR code, the phone opens the
-// request in Passli. The hotel (hotel.mjs) asks for information and a
-// passkey, the TV for a login, and the two bank demos for a signature. A wire can also be signed in the browser. createScanDesk does the ticket and the encryption.
+// Three demos on one kind of request: a screen shows a QR code, the phone opens the
+// request in Passli. The TV asks for a login, and the two bank demos for a signature.
+// The signs of the hotel and the airline are in check-in.mjs. A wire can also be signed in the browser. createScanDesk does the ticket and the encryption.
 // Everything here is only in this process's memory: nothing outlives a restart, and
 // `keep` ends the rest.
 const minute=60000,keep=30*minute,turn=minute,maxScreens=1000,maxScreensOfNetwork=100,maxAccounts=2000,maxChallenges=20;
@@ -24,7 +23,7 @@ const newCode=before=>{let code;do code=String(randomInt(0,100)).padStart(2,'0')
 const receipt=({level,agent,signedAt,fingerprint})=>({level,agent:!!agent,signedAt,key:fingerprint});
 const wireTo='OpenAI',wireAccount='Routing 000000000, account 000123456789';
 const stop=(status,message)=>{throw Object.assign(Error(message),{status,plain:true});};
-const readBody=async(req,max)=>{let text='';for await(const part of req){text+=part;if(Buffer.byteLength(text)>max)stop(413,'Request too large.');}let value;try{value=JSON.parse(text||'{}');}catch{stop(400,'This is not JSON.');}return value&&typeof value==='object'&&!Array.isArray(value)?value:stop(400,'This is not JSON.');};
+export const readBody=async(req,max)=>{let text='';for await(const part of req){text+=part;if(Buffer.byteLength(text)>max)stop(413,'Request too large.');}let value;try{value=JSON.parse(text||'{}');}catch{stop(400,'This is not JSON.');}return value&&typeof value==='object'&&!Array.isArray(value)?value:stop(400,'This is not JSON.');};
 
 /**
  * Where a browser is, as far as its address says: the IPv4 address, or the first half of an
@@ -56,7 +55,7 @@ const appLink=link=>link.replace('https://passli.app/s#','passli:s/');
 export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeKeys({now}),addressHeader=null}){
  // A local preview has no address that a phone can open. Its QR code names the public one.
  const secure=origin.startsWith('https:'),host=secure?new URL(origin).host:'demo.passli.app',cookieName=(secure?'__Host-':'')+'passli-demo-screen';
- const screens=new Map(),logins=new Map(),accounts=new Map(),keys=new Map(),listeners=new Map(),hotel=createHotel({host,secure,now}),desk=createScanDesk({host,timeKeys,now,sign:hotel.request});
+ const screens=new Map(),logins=new Map(),accounts=new Map(),keys=new Map(),listeners=new Map(),desk=createScanDesk({host,timeKeys,now});
  const cookie=req=>req.headers.cookie?.split(';').map(part=>part.trim()).find(part=>part.startsWith(cookieName+'='))?.slice(cookieName.length+1);
  const signatureKeys=async fresh=>typeof timeKeys==='function'?timeKeys(fresh):timeKeys;
  /** Ends every QR code and open request of a screen, and with `all` what it received. */
@@ -66,7 +65,7 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
  }
  const drop=screen=>{clear(screen,true);screens.delete(screen.key);publish(screen);};
  function sweep(){
-  const at=now();desk.sweep();hotel.sweep();
+  const at=now();desk.sweep();
   for(const screen of screens.values()){if(screen.ends<=at)drop(screen);else if(screen.result&&screen.result.ends<=at){clear(screen,true);publish(screen);}}
   for(const login of logins.values())if(login.ends<=at)logins.delete(login.secret);
   for(const account of accounts.values())if(account.ends<=at)forget(account.id);
@@ -165,20 +164,18 @@ export function createScan({origin,mode='real',now=Date.now,timeKeys=passliTimeK
  return {
   sweep,
   /** For tests: everything that is kept, as text. */
-  kept:()=>JSON.stringify([[...screens.values()].map(({shown,before,open,login,...screen})=>screen),[...accounts.values()],[...keys.values()],hotel.kept()]),
+  kept:()=>JSON.stringify([[...screens.values()].map(({shown,before,open,login,...screen})=>screen),[...accounts.values()],[...keys.values()]]),
   close(){clearInterval(cleanup);passkeys.close();for(const entries of listeners.values())for(const res of entries)res.end();listeners.clear();},
   async handle(req,res,path){
    const phone=path==='/.well-known/passli-request'||path.startsWith('/.well-known/passli-request/');
-   if(path==='/hotel/sign.svg'){res.writeHead(200,{'Content-Type':'image/svg+xml'});res.end(hotel.image());return true;}
    if(path==='/scan-passkey.js'){res.writeHead(200,{'Content-Type':'text/javascript; charset=utf-8'});res.end('export '+passkeyCeremony.toString());return true;}
    if(path==='/tv/phone'||path==='/tv/phone/'){res.writeHead(303,{Location:'/tv/'});res.end();return true;}
-   if(!phone&&!path.startsWith('/api/scan/')&&!path.startsWith('/api/hotel/'))return false;
+   if(!phone&&!path.startsWith('/api/scan/'))return false;
    const send=(status,text)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(text);return true;},json=(status,value)=>send(status,JSON.stringify(value));
    try{
     sweep();
     if(phone){if(req.method!=='POST')return json(405,{error:'Method not allowed.'});const {status,body}=await desk.phone(path,await readBody(req,65536),networkOf(req,addressHeader));return send(status,body);}
     const url=new URL(req.url,origin),ownPage=()=>{if(req.method!=='POST')stop(405,'Method not allowed.');if(req.headers.origin!==origin)stop(403,'Open this page again.');};
-    if(path.startsWith('/api/hotel/')){ownPage();return json(200,hotel.call(req,res,path,await readBody(req,4096),networkOf(req,addressHeader)));}
     if(path.startsWith('/api/scan/login/')){ownPage();return json(200,await loginCall(req,path,await readBody(req,32768)));}
     const kind=url.searchParams.get('demo');if(!Object.hasOwn(desks,kind))stop(404,'Not found.');
     if(req.method==='GET'&&path==='/api/scan/qr'){

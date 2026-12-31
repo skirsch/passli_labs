@@ -91,7 +91,7 @@ test('on the login page a passkey logs in the scanned TV once',async t=>{
 });
 test('the pages load without inline code, and the start page has both examples of the same scan',async t=>{
  const f=await fixture(t),home=await(await fetch(f.base+'/')).text();assert.match(home,/href="\/hotel\/"/);assert.match(home,/href="\/tv\/"/);assert.match(home,/same scan/);assert.match(home,/rp1\.passli\.com/);assert.doesNotMatch(home,/LoA|Netflix/i);for(const name of ['northstar','schwab','wire'])assert.match(home,new RegExp('href="/'+name+'/"'));
- for(const path of ['/hotel/','/hotel/check-in/','/hotel/checked-in/','/tv/','/tv/login/']){const text=await(await fetch(f.base+path)).text();assert.doesNotMatch(text,/<script(?![^>]*src)|style=|NETFLIX/i);}
+ for(const path of ['/at/hotel/','/at/hotel/check-in/','/at/hotel/checked-in/','/at/airlines/demo-login/','/tv/','/tv/login/']){const text=await(await fetch(f.base+path)).text();assert.doesNotMatch(text,/<script(?![^>]*src)|style=|NETFLIX/i);}
  for(const path of ['/scan.js','/tv-login.js','/scan-passkey.js'])assert.match((await fetch(f.base+path)).headers.get('content-type'),/javascript/);
  assert.equal((await fetch(f.base+'/tv/phone/?ticket=old',{redirect:'manual'})).headers.get('location'),'/tv/');
 });
@@ -179,5 +179,5 @@ test('the bank call: the phone and the agent have the same code, and one approva
 });
 test('the start page leads to every demo, and nothing asks for the older login',async t=>{
  const f=await fixture(t),home=await(await fetch(f.base+'/')).text();assert.doesNotMatch(home,/Sign in with Passli/);
- for(const name of ['northstar','hotel','tv','schwab','wire']){assert.match(home,new RegExp('href="/'+name+'/"'));const reply=await fetch(f.base+'/'+name+'/');assert.equal(reply.status,200,name);const html=await reply.text();assert.match(html,/<main/);for(const [,path] of name==='northstar'?[]:html.matchAll(/(?:src|href)="(\/[^"]*)"/g))assert.ok((await fetch(f.base+path)).ok,name+' '+path);}
+ for(const name of ['northstar','hotel','airlines','tv','schwab','wire']){assert.match(home,new RegExp('href="/'+name+'/"'));const at=['hotel','airlines'].includes(name)?'/at/'+name:'',reply=await fetch(f.base+(at?at+'/':'/'+name+'/'));assert.equal(reply.status,200,name);const html=await reply.text();assert.match(html,/<main/);for(const [,path] of name==='northstar'?[]:html.matchAll(/(?:src|href)="(\/[^"]*)"/g))assert.ok((await fetch(f.base+at+path)).ok,name+' '+path);}
 });

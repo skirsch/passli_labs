@@ -1,11 +1,16 @@
-// Route only demo.passli.app/* to this worker. TLS to the origin is verified.
+// Route only demo.passli.app/*, demo-hotel.passli.app/* and demo-airlines.passli.app/* to this worker.
+// TLS to the origin is verified. The two companies are sites of their own: the server has each under /at/.
+const companies={'demo-hotel.passli.app':'hotel','demo-airlines.passli.app':'airlines'};
 export default {
   async fetch(request, env) {
     const incoming=new URL(request.url);
     if(incoming.protocol!=='https:') {incoming.protocol='https:';return Response.redirect(incoming.href,308);}
     const upstream=new URL(env.DEMO_UPSTREAM);
     if(upstream.protocol!=='https:')return new Response('HTTPS origin required',{status:503});
-    upstream.pathname=upstream.pathname.replace(/\/$/,'')+incoming.pathname;
+    // Under another host name, a company's pages are not there. The web server behind reads %61t as at.
+    const company=companies[incoming.hostname];let plain;try{plain=decodeURIComponent(incoming.pathname);}catch{return new Response('Bad address',{status:400});}
+    if(!company&&/^\/+at(?:\/|$)/i.test(plain))return new Response('Not found',{status:404});
+    upstream.pathname=upstream.pathname.replace(/\/$/,'')+(company?'/at/'+company:'')+incoming.pathname;
     upstream.search=incoming.search;
     const headers=new Headers(request.headers);headers.set('Host',upstream.host);
     // The web server behind believes the visitor's address only with this Worker's key, a secret of its settings.
