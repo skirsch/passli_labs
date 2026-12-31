@@ -95,7 +95,7 @@ browsers paired with Passli recently.
 | `model.mjs` | Explicit setup/link/register/unlink/session state transitions |
 | `pii.mjs` | Origin-bound disclosure validation, exact approved fields and delivery-token checks |
 | `passli.mjs` | S256 PKCE, signed assertion verification and live provider authorization; single-use verified TLS requests |
-| `edge-worker.mjs` | Demo-only edge forwarding to a configured HTTPS origin; with the secret `EDGE_KEY` it also says who visits |
+| `edge-worker.mjs` | Demo-only edge forwarding to a configured HTTPS origin |
 | `test/` | HTTP journeys, denial cases, concurrency, persistence and protocol checks |
 
 ## Reference boundaries
@@ -257,51 +257,55 @@ Demo022 is deployed with the single Link/Unlink action; see `docs/releases/demo0
 
 ## Demo home (0.1.26)
 
-The origin root selects a demo. Hotel check-in is at `/hotel/`, TV login at `/tv/`,
+The origin root selects a demo. Hotel and airline check-in have sites of their own (`/hotel/` and
+`/airlines/` lead there), TV login is at `/tv/`,
 Northstar at `/northstar/`, Schwab mutual authentication is `/schwab/`,
 and Wells Fargo-inspired Bank Wire is `/wire/`. Each has Passli Demo Home navigation.
 
 Run `node --test demo/test/*.test.mjs` from the repository root.
 
-## Hotel check-in and TV login by QR code (0.1.51)
+## Check-in and TV login by QR code
 
-`/hotel/` (Quillmere Hotel) and `/tv/` (TV Demo) use one kind of request: the screen
-shows a QR code, the phone's camera opens it in Passli, and the request lists what is asked
-for. The format is in skirsch/passli, `docs/specs/identity/scan_request.md`.
+The check-in signs and `/tv/` (TV Demo) use one kind of request: the phone's camera opens a QR
+code in Passli, and the request lists what is asked for. `createScanDesk` in
+`native-runtime/packages/scan-request-company.mjs` does the ticket, the encryption and the check of
+the signature, as it would for any website.
 
-- `scan.mjs` has both demos. `createScanDesk` in
-  `native-runtime/packages/scan-request-company.mjs` does the ticket, the encryption and the
-  check of the signature, as it would for any website. It reads Passli's public time-stamp
-  keys from `https://api.passli.app/api/official-key`.
-- **Hotel:** information, a card, an ID and a signature. The kiosk learns only the status, first
-  name and room. The head office is shown beside it, marked as a demo view.
-- The QR code has the form `passli:s/...`, which opens the app on every phone that has it. The web
-  link `https://passli.app/s#...` can take its place when iPhones know that it belongs to Passli.
-- **Simulated:** the card processor with its token (it bills nothing and refuses more than the
-  limit), and the ID with its issuer.
+- **Check-in** (`check-in.mjs`): Quillmere Hotel at `demo-hotel.passli.app` and Demo Airlines at
+  `demo-airlines.passli.app`. The code is the same for both; a company is only data. Each has its own
+  host name, so each has its own passkeys and passwords, as real companies do.
+  - The page is a sign. Its QR code is `https://passli.app/s#<host>`: it never changes, holds nothing
+    about a guest, and could be printed. `/.well-known/passli-sign.json` names the company, the
+    sentence and the page for everybody else; https://passli.app/make-a-sign makes the code from it.
+  - Each scan makes its own request at `/.well-known/passli-request`. With a passkey for this site the
+    guest approves once. The company gets the information and a signature over this request and exactly
+    this information, finds the reservation by the passkey's account, and the phone opens
+    `/checked-in/` with a code that works once and for five minutes.
+  - With a saved user name and password for this site, the same approval sends them first. The site
+    checks them, with one try for each scan, and only then takes the new passkey with the information.
+  - Everybody else comes to the ordinary page, `/check-in/`.
+  - Beside the sign: "Save a demo login" (a made-up user name and a random password; the site takes no
+    others), "Create a passkey" and "Delete the passkey".
+  - On the internet, `edge-worker.mjs` sends each host name to `/at/<company>/` here. On a computer
+    open `http://demo-hotel.localhost:<port>/`.
+- The TV and bank demos (`scan.mjs`) read Passli's public time-stamp keys from `https://api.passli.app/api/official-key`.
+- The other QR codes have the form `passli:s/...`, which opens the app on every phone that has it.
 - **TV:** the page has its own small account, for the browser that shows it: "Create a passkey"
   makes it with an ordinary WebAuthn registration, "Delete the passkey" deletes it and tells
   the password manager with `PublicKeyCredential.signalUnknownCredential`, where the browser has
   that. A scan logs in with that passkey and never makes one. `/tv/login/` is for a phone that
   can't log in inside the app.
-- `DEMO_ADDRESS_HEADER` names the header in which the web server in front gives the visitor's
-  address, for example `X-Real-IP`. Set it only if that server always overwrites the header.
-  The demo uses it only to limit how many screens one network opens.
-  Behind a CDN the header must carry the visitor's address, not the CDN's: otherwise strangers
-  count as one network. On demo.passli.app, `edge-worker.mjs` sends the address
-  in `X-Passli-Visitor` with the secret `EDGE_KEY` in `X-Passli-Edge-Key`. The web server gives the
-  demo `X-Real-IP` only if that key is right, and otherwise removes the header, so networks are
-  unknown. Never put the key in this repository.
-- Everything is only in memory and deleted after 30 minutes at most. A card number is never
-  stored, only its last 4 digits. A license number is never sent.
-- On a local address a phone can't answer. `test/scan.test.mjs` plays the phone.
+- Everything is only in memory and deleted after 30 minutes at most.
+- The demo knows no addresses of its visitors, so one visitor with a program can use up all its places for a while.
+  A real site limits this for each caller.
+- On a local address a phone can't answer. The tests play the phone.
 
 The older TV login with Sign in with Passli and remembered TVs is gone. The rows in its
 tables (`demo_tvs`, `demo_tv_phones`, `demo_tv_requests`) still end at their own time.
 
 ## Schwab and Bank Wire by request
 
-Both use the same request as the hotel and the TV, in `scan.mjs`. There is no login and no account.
+Both use the same request as the TV, in `scan.mjs`. There is no login and no account.
 
 - **Schwab:** the customer scans the code on the page. The phone shows the web address that Passli
   checked and a two-digit code, and the agent must say the same code: that is how the bank proves
