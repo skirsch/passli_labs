@@ -263,22 +263,23 @@ and Wells Fargo-inspired Bank Wire is `/wire/`. Each has Passli Demo Home naviga
 
 Run `node --test demo/test/*.test.mjs` from the repository root.
 
-## Hotel check-in and TV login by QR code (0.1.51)
+## Hotel check-in and TV login by QR code
 
-`/hotel/` (Quillmere Hotel) and `/tv/` (TV Demo) use one kind of request: the screen
-shows a QR code, the phone's camera opens it in Passli, and the request lists what is asked
-for. The format is in skirsch/passli, `docs/specs/identity/scan_request.md`.
+`/hotel/` (Quillmere Hotel) and `/tv/` (TV Demo) use one kind of request: the phone's camera
+opens a QR code in Passli, and the request lists what is asked for. The format is in skirsch/passli, `docs/specs/identity/scan_request.md`.
 
-- `scan.mjs` has both demos. `createScanDesk` in
+- `scan.mjs` has the requests, and `hotel.mjs` the hotel. `createScanDesk` in
   `native-runtime/packages/scan-request-company.mjs` does the ticket, the encryption and the
   check of the signature, as it would for any website. It reads Passli's public time-stamp
   keys from `https://api.passli.app/api/official-key`.
-- **Hotel:** information, a card, an ID and a signature. The kiosk learns only the status, first
-  name and room. The head office is shown beside it, marked as a demo view.
-- The QR code has the form `passli:s/...`, which opens the app on every phone that has it. The web
-  link `https://passli.app/s#...` can take its place when iPhones know that it belongs to Passli.
-- **Simulated:** the card processor with its token (it bills nothing and refuses more than the
-  limit), and the ID with its issuer.
+- **Hotel:** the page is a sign. Its QR code is `https://passli.app/s#demo.passli.app`: it never
+  changes, holds nothing about a guest, and could be printed. Each scan makes its own request at
+  `/.well-known/passli-request`. With Passli the guest approves once. The hotel gets the
+  information and the guest's passkey, whose signature covers this request and exactly this
+  information, and the phone opens `/hotel/checked-in/` with a code that works once and for five
+  minutes. Without Passli the same QR code leads to the hotel's ordinary form, `/hotel/check-in/`.
+  Passli forwards there only because it has this page on its own list.
+- The other QR codes have the form `passli:s/...`, which opens the app on every phone that has it.
 - **TV:** the page has its own small account, for the browser that shows it: "Create a passkey"
   makes it with an ordinary WebAuthn registration, "Delete the passkey" deletes it and tells
   the password manager with `PublicKeyCredential.signalUnknownCredential`, where the browser has
@@ -307,9 +308,8 @@ for. The format is in skirsch/passli, `docs/specs/identity/scan_request.md`.
      and once with the phone's Wi-Fi off: "This TV is not on your network."
 
   A phone with a VPN or iCloud Private Relay is on another network by its address, also at home.
-- Everything is only in memory and deleted after 30 minutes at most. A card number is never
-  stored, only its last 4 digits. A license number is never sent.
-- On a local address a phone can't answer. `test/scan.test.mjs` plays the phone.
+- Everything is only in memory and deleted after 30 minutes at most.
+- On a local address a phone can't answer. The tests play the phone.
 
 The older TV login with Sign in with Passli and remembered TVs is gone. The rows in its
 tables (`demo_tvs`, `demo_tv_phones`, `demo_tv_requests`) still end at their own time.

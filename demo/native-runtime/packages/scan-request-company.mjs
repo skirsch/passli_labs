@@ -19,20 +19,23 @@ function unseal(part,{requestText,privateKey,sealed:box}){
   const shared=diffieHellman({privateKey:secret,publicKey:createPublicKey({key:Buffer.concat([PUBLIC,peer]),format:'der',type:'spki'})});
   const key=Buffer.from(hkdfSync('sha256',shared,Buffer.from(hash,'hex'),JSON.stringify([domain,part,theirs,mine]),32)),open=createDecipheriv('aes-256-gcm',key,iv);
   open.setAAD(Buffer.from(JSON.stringify([domain,part,hash])));open.setAuthTag(sealed.subarray(-16));
-  return JSON.parse(Buffer.concat([open.update(sealed.subarray(0,-16)),open.final()]).toString('utf8'));
+  return Buffer.concat([open.update(sealed.subarray(0,-16)),open.final()]).toString('utf8');
  }catch{refuse('SCAN_ANSWER_UNREADABLE');}
 }
 /** Opens an answer to exactly this request text. Throws when it was changed or is for another one. */
-export function openScanAnswer({requestText,privateKey,answer}){
+export const openScanAnswer=input=>openScanContents(input).answers;
+/** The same, with `contents`: the SHA-256 of everything that was sealed, which the guest's passkey signs. */
+export function openScanContents({requestText,privateKey,answer}){
  if(answer?.request_hash!==scanRequestHash(requestText))refuse('SCAN_REQUEST_CHANGED');
- const opened=unseal('answer',{requestText,privateKey,sealed:answer.sealed}),answers=opened?.answers;
+ const text=unseal('answer',{requestText,privateKey,sealed:answer.sealed}),opened=read(text),answers=opened?.answers;
  if(opened?.v!==1||!Array.isArray(answers)||answers.some(each=>!each||typeof each!=='object'))refuse('SCAN_ANSWER_MALFORMED');
  // Exactly what was asked for, once each, in the order of the request.
- const asked=JSON.parse(requestText).asks.filter(({kind})=>kind!=='login');let at=0;
+ const asked=JSON.parse(requestText).asks.filter(({kind})=>kind!=='login'&&kind!=='passkey');let at=0;
  for(const each of answers){while(at<asked.length&&!(asked[at].kind===each.kind&&asked[at].item===each.item)&&(asked[at].required===false||asked[at].kind==='sign'))at++;if(at>=asked.length||asked[at].kind!==each.kind||asked[at].item!==each.item)refuse('SCAN_ANSWER_OTHER_ITEMS');checkContents(asked[at],each);at++;}
  if(asked.some(ask=>(ask.kind==='sign'||ask.required===true)&&!answers.some(each=>each.kind===ask.kind&&each.item===ask.item)))refuse('SCAN_ANSWER_OTHER_ITEMS');
- return answers;
+ return {answers,text,contents:sha256(text).toString('hex')};
 }
+const read=text=>{try{return JSON.parse(text);}catch{refuse('SCAN_ANSWER_UNREADABLE');}};
 // The contents, as far as any company can rely on them: text in every field of an item.
 const filled=value=>!!value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length>0&&Object.keys(value).length<=10&&Object.values(value).every(part=>typeof part==='string'&&part.trim()&&part.length<=500);
 function checkContents(ask,each){
@@ -41,8 +44,30 @@ function checkContents(ask,each){
 }
 /** For the card processor: the card that the phone sealed for it, and the limit that the user approved. */
 export function openScanCard({requestText,privateKey,sealed}){
- const card=unseal('card',{requestText,privateKey,sealed}),ask=JSON.parse(requestText).asks.find(({kind})=>kind==='card');
+ const card=read(unseal('card',{requestText,privateKey,sealed})),ask=JSON.parse(requestText).asks.find(({kind})=>kind==='card');
  return {card,limit:ask.limit,until:ask.until,for:ask.for,host:JSON.parse(requestText).host};
+}
+
+/** What the guest's passkey signs as its challenge: this one request, and exactly the information sent with it. */
+export const scanPasskeyChallenge=(requestText,contents)=>sha256(JSON.stringify(['passli:scan-passkey:v1',scanRequestHash(requestText),contents])).toString('base64url');
+/**
+ * Checks the passkey's signature over this request and its contents, as a site checks any login.
+ * `storedKey` is the public key that the site keeps for passkey.id, or null when it knows none: only then
+ * the key that came along counts, and the passkey is a new one. Gives {id, publicKey, isNew, userId?}.
+ */
+export function checkScanPasskey({requestText,contents,passkey,storedKey=null}){
+ const bad=()=>refuse('SCAN_PASSKEY_INVALID'),{host,asks}=JSON.parse(requestText),ask=asks.find(({kind})=>kind==='passkey');
+ const bytes=(value,max)=>typeof value==='string'&&value.length<=max&&/^[A-Za-z0-9_-]+$/.test(value)?Buffer.from(value,'base64url'):bad();
+ if(!ask||!passkey||Object.keys(passkey).sort().join()!=='authenticatorData,clientDataJSON,id,publicKey,signature')bad();
+ bytes(passkey.id,1366);const data=bytes(passkey.clientDataJSON,4096),about=bytes(passkey.authenticatorData,4096),signature=bytes(passkey.signature,1024),given=bytes(passkey.publicKey,1024);
+ let client;try{client=JSON.parse(data.toString('utf8'));}catch{bad();}
+ if(client?.type!=='webauthn.get'||client.challenge!==scanPasskeyChallenge(requestText,contents)||client.origin!=='https://'+host||client.crossOrigin!==false)bad();
+ // Present and verified: a person approved it.
+ if(about.length<37||!about.subarray(0,32).equals(sha256(ask.rp_id))||(about[32]&5)!==5)bad();
+ const spki=storedKey?Buffer.from(storedKey,'base64url'):given;let good=false;
+ try{const key=createPublicKey({key:spki,format:'der',type:'spki'}),{asymmetricKeyType:type,asymmetricKeyDetails:details}=key;good=(type==='ed25519'||type==='ec'&&details.namedCurve==='prime256v1')&&verify(type==='ec'?'sha256':null,Buffer.concat([about,sha256(data)]),key,signature);}catch{/* It is not good. */}
+ if(!good)bad();
+ return {id:passkey.id,publicKey:spki.toString('base64url'),isNew:!storedKey,...(storedKey?{}:{userId:ask.user.id})};
 }
 
 const flat=value=>'{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+JSON.stringify(value[key])).join(',')+'}';
@@ -92,13 +117,20 @@ export function checkScanSignature(input){
  * QR code of their own screen, to get it logged in as the user. It is off unless the site gives one. We recommend it
  * where a login opens money or private records, such as at a bank or a clinic.
  * A request for a login never makes an account or a passkey: that is for the site's own page.
+ *
+ * A sign on the wall: `sign(caller)` gives the want for each scan of the one code that never changes,
+ * scanSignLink(host). With {kind:'passkey', rp_id, user: {name}} in its asks, onAnswer also gets
+ * passkey {id, publicKey, isNew, userId?}, checked over exactly this request and these answers, and gives
+ * {open}: the page of this site that the phone opens then, with a code in it that works once.
+ * storedKey(id) gives the publicKey that the site keeps for a passkey, or null. A new one is saved only
+ * if its id is still free. An account is found by that id, never by the name or email that was sent.
  * `caller` is what the server passes to `phone`, such as the network that the phone is on.
  * same_network: true or false only where the site knows both. With false the phone says "This TV is
  * not on your network.", or "This screen ..." unless `desk` has the word TV. Leave it out when an address is not known, or one is IPv4 and
  * the other IPv6, or two IPv6 networks share their first 56 bits: a TV and a phone in one home can
  * differ like that.
  */
-export function createScanDesk({host,timeKeys,now=Date.now,showFor=75000,answerIn=300000,maxTickets=5000}){
+export function createScanDesk({host,timeKeys,now=Date.now,showFor=75000,answerIn=300000,maxTickets=5000,sign=null,maxScansOfCaller=20}){
  const tickets=new Map(),reply=(status,body={})=>({status,body:typeof body==='string'?body:JSON.stringify(body)});
  // One site's error must not stop another person's call.
  const quietly=async work=>{try{await work();}catch(error){console.error('Scan request:',error?.message);}};
@@ -108,17 +140,27 @@ export function createScanDesk({host,timeKeys,now=Date.now,showFor=75000,answerI
   const {company,desk,purpose,about,notice,asks,...more}=await(typeof ticket.make==='function'?ticket.make():ticket.make),pair=newScanKey();
   if(tickets.get(ticket.id)!==ticket)return;
   ticket.ends=now()+answerIn;ticket.privateKey=pair.privateKey;ticket.want=more;
-  ticket.text=JSON.stringify({v:1,op:'passli-scan',host,nonce:randomBytes(16).toString('base64url'),exp:Math.floor(ticket.ends/1000),company,desk,purpose,about,notice,key:pair.publicKey,asks});await more.onOpen?.();
+  ticket.text=JSON.stringify({v:1,op:'passli-scan',host,nonce:randomBytes(16).toString('base64url'),exp:Math.floor(ticket.ends/1000),company,desk:desk??(ticket.scan?'Sign':undefined),purpose,about,notice,key:pair.publicKey,asks:asks.map(ask=>ask.kind==='passkey'?{...ask,user:{id:randomBytes(32).toString('base64url'),...ask.user}}:ask)});await more.onOpen?.();
  }
- function start(want){
+ function start(want,scan){
   sweep();if(tickets.size>=maxTickets)refuse('SCAN_BUSY');
-  const ticket={id:randomBytes(12).toString('base64url'),make:want,ends:now()+showFor};tickets.set(ticket.id,ticket);
+  const ticket={id:randomBytes(12).toString('base64url'),make:want,ends:now()+showFor,scan};tickets.set(ticket.id,ticket);
   return {ticket:ticket.id,link:'https://passli.app/s#'+host+'/'+ticket.id,expires:ticket.ends,end:()=>{tickets.delete(ticket.id);ticket.privateKey=null;}};
+ }
+ // Anybody can ask for a ticket of the sign. They have half of the room, so that screens keep theirs.
+ function scanned(caller){
+  if(typeof sign!=='function')return reply(404,{error:'There is no sign here.'});
+  sweep();const open=[...tickets.values()].filter(({scan})=>scan),mine=open.filter(({scan,answered})=>!answered&&scan.caller===caller);
+  if(open.length>=maxTickets/2||caller&&mine.length>=maxScansOfCaller)return reply(429,{error:'Too many scans. Try again in five minutes.'});
+  return reply(200,{ticket:start(()=>sign(caller),{caller}).ticket});
  }
  const loginOnly=ticket=>JSON.parse(ticket.text).asks.every(({kind})=>kind==='login');
  const failed=(error,message)=>{if(error?.plain)return reply(400,{error:error.message});console.error('Scan request:',error?.message);return reply(503,{error:message});};
+ // The page that the phone opens then is one of this site.
+ const opens=given=>{if(given?.open===undefined)return {};const url=new URL(given.open);if(url.origin!=='https://'+host||url.href!==given.open||url.username||url.password)throw Error('The page to open is at another address.');return {open:given.open};};
  const part=(value,max)=>typeof value==='string'&&value.length<=max&&/^[A-Za-z0-9_-]+$/.test(value);
  async function phone(path,body,caller){
+  if(path==='/.well-known/passli-request')return scanned(caller);
   sweep();const match=/^\/\.well-known\/passli-request\/([A-Za-z0-9_-]{16})(?:\/(answer|decline|passkey|login))?$/.exec(path),ticket=match&&tickets.get(match[1]),action=match?.[2];
   if(!ticket)return reply(410,{error:'This QR code ended.'});
   if(typeof body?.claim!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(body.claim))return reply(400,{error:'This request has an unknown form.'});
@@ -146,11 +188,13 @@ export function createScanDesk({host,timeKeys,now=Date.now,showFor=75000,answerI
   }
   if(loginOnly(ticket))return reply(400,{error:'This request is answered on the login page.'});
   // The same answer once more, because the phone did not hear that it arrived.
-  const received=scanRequestHash(JSON.stringify([body.request_hash,body.sealed])),repeated=()=>ticket.answered===received?reply(200):reply(409,{error:'This request was answered.'});
+  const received=scanRequestHash(JSON.stringify([body.request_hash,body.sealed])),repeated=()=>ticket.answered===received?reply(200,ticket.done):reply(409,{error:'This request was answered.'});
   if(ticket.answered)return repeated();
-  let signature=null,answers;
+  let signature=null,passkey,answers;
   try{
-   answers=openScanAnswer({requestText:ticket.text,privateKey:ticket.privateKey,answer:body});const file=answers.find(({kind})=>kind==='sign')?.signature;
+   const opened=openScanContents({requestText:ticket.text,privateKey:ticket.privateKey,answer:body});({answers}=opened);
+   if(JSON.parse(ticket.text).asks.some(({kind})=>kind==='passkey'))passkey=checkScanPasskey({requestText:ticket.text,contents:opened.contents,passkey:body.passkey,storedKey:await ticket.want.storedKey?.(typeof body.passkey?.id==='string'?body.passkey.id:'')??null});
+   const file=answers.find(({kind})=>kind==='sign')?.signature;
    if(answers.some(({kind})=>kind==='sign')){
     const check=async fresh=>checkScanSignature({requestText:ticket.text,origin:'https://'+host,signature:file,timeKeys:await timeKeys(fresh)});
     // Passli may have a newer time-stamp key than the ones read before.
@@ -160,13 +204,13 @@ export function createScanDesk({host,timeKeys,now=Date.now,showFor=75000,answerI
   // While the keys were read, the request could have ended or been answered.
   if(tickets.get(ticket.id)!==ticket||ticket.ends<=now())return reply(410,{error:'This request ended.'});if(ticket.answered)return repeated();if(ticket.busy)return reply(503,{error:'An answer is being saved. Try again.'});
   ticket.busy=true;
-  try{await ticket.want.onAnswer?.({answers,signature,requestText:ticket.text});}
+  try{ticket.done=opens(await ticket.want.onAnswer?.({answers,signature,requestText:ticket.text,...(passkey?{passkey}:{})}));}
   catch(error){
    if(error?.plain||error?.code?.startsWith?.('SCAN_'))return reply(400,{error:error.plain?error.message:'This answer was not accepted ('+error.code+').'});
    console.error('Scan request:',error?.message);return reply(503,{error:'This could not be saved now. Try again.'});
   }
   finally{ticket.busy=false;}
-  ticket.answered=received;ticket.privateKey=null;return reply(200);
+  ticket.answered=received;ticket.privateKey=null;return reply(200,ticket.done);
  }
  return {start,phone,sweep};
 }
