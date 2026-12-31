@@ -8,6 +8,12 @@ export default {
     upstream.pathname=upstream.pathname.replace(/\/$/,'')+incoming.pathname;
     upstream.search=incoming.search;
     const headers=new Headers(request.headers);headers.set('Host',upstream.host);
+    // The web server behind believes the visitor's address only with this Worker's key, a secret of its settings.
+    // What a visitor sends under these names is dropped. Without the key, the demo doesn't know the address.
+    const visitor=request.headers.get('CF-Connecting-IP');
+    for(const name of ['X-Passli-Visitor','X-Passli-Edge-Key','X-Real-IP'])headers.delete(name);
+    // An encoded slash could lead out of the demo's own folder there: no key for that.
+    if(visitor&&env.EDGE_KEY&&!/%2f/i.test(incoming.pathname)){headers.set('X-Passli-Visitor',visitor);headers.set('X-Passli-Edge-Key',env.EDGE_KEY);}
     const response=await fetch(new Request(upstream,{method:request.method,headers,body:['GET','HEAD'].includes(request.method)?undefined:request.body,redirect:'manual'}));
     const result=new Response(response.body,response);
     result.headers.set('Strict-Transport-Security','max-age=31536000');

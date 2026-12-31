@@ -95,7 +95,7 @@ browsers paired with Passli recently.
 | `model.mjs` | Explicit setup/link/register/unlink/session state transitions |
 | `pii.mjs` | Origin-bound disclosure validation, exact approved fields and delivery-token checks |
 | `passli.mjs` | S256 PKCE, signed assertion verification and live provider authorization; single-use verified TLS requests |
-| `edge-worker.mjs` | Demo-only edge forwarding to a configured HTTPS origin |
+| `edge-worker.mjs` | Demo-only edge forwarding to a configured HTTPS origin; with the secret `EDGE_KEY` it also says who visits |
 | `test/` | HTTP journeys, denial cases, concurrency, persistence and protocol checks |
 
 ## Reference boundaries
@@ -288,7 +288,11 @@ for. The format is in skirsch/passli, `docs/specs/identity/scan_request.md`.
   address, for example `X-Real-IP`. Set it only if that server always overwrites the header.
   Without it, networks are unknown, and a TV login never shows "This TV is not on your network."
   Behind a CDN the header must carry the visitor's address, not the CDN's: otherwise strangers
-  count as one network, or one home as two. Check it after setting it, from the `demo` folder:
+  count as one network, or one home as two. On demo.passli.app, `edge-worker.mjs` sends the address
+  in `X-Passli-Visitor` with the secret `EDGE_KEY` in `X-Passli-Edge-Key`. The web server gives the
+  demo `X-Real-IP` only if that key is right, and otherwise removes the header, so networks are
+  unknown. Never put the key in this repository.
+  Check it after setting it, from the `demo` folder:
   1. In the web server's settings, see that it always overwrites the header for the demo.
   2. Same network: `node scripts/check-networks.mjs https://demo.passli.app` says `same`.
      `unknown` means that the header isn't set or isn't named right, or that this computer
