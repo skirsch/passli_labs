@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS passli_connector_chats (session_hash TEXT PRIMARY KEY,connection_id TEXT NOT NULL REFERENCES passli_connector_connections(connection_id) ON DELETE CASCADE,ends_at BIGINT,sealed BYTEA NOT NULL,INDEX passli_connector_chats_connection (connection_id));
