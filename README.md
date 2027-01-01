@@ -32,6 +32,7 @@ requires a fresh Passli **LoA 4 signature**, with no old site password prompt.
 - [Sign-in page mockup](examples/login-button.html): compact provider buttons styled by the host site. Append `?preview=1` to show Passli in the static preview.
 - [Complete demo source](demo/README.md): server-enforced accounts, linking,
   unlinking, sessions, real Passli callbacks and an optional local walkthrough.
+- [Passli's MCP server on your own computer](mcp-server/README.md): its source.
 - [Executable guide](docs/executables.md): local preview, demo startup and checks.
 - [Disabled-device deployment tests](docs/disabled_devices_deployment_test_suite.md): suspension, selective mobile recovery and live acceptance checklist.
 

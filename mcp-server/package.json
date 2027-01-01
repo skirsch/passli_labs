@@ -1,0 +1,34 @@
+{
+  "name": "passli-mcp",
+  "description": "Passli for the AI apps on your own computer.",
+  "homepage": "https://passli.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/skirsch/passli_labs.git",
+    "directory": "mcp-server"
+  },
+  "license": "MIT",
+  "author": "Passli Labs, Inc.",
+  "type": "module",
+  "bin": {
+    "passli-mcp": "packages/mcp/local.mjs"
+  },
+  "engines": {
+    "node": ">=22.16"
+  },
+  "version": "0.1.108",
+  "private": true,
+  "scripts": {
+    "device": "node build-device.mjs",
+    "test": "node --test && cd apps/passli-device && go test ./..."
+  },
+  "dependencies": {
+    "@hpke/core": "1.10.1",
+    "@hpke/hybridkem-x-wing": "0.7.1",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@noble/ciphers": "1.3.0",
+    "@noble/hashes": "1.7.0",
+    "@noble/post-quantum": "0.7.1",
+    "zod": "3.25.76"
+  }
+}

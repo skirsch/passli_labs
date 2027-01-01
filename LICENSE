@@ -15,6 +15,10 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY ARISING FROM THEIR USE.
 
+MCP server
+----------
+The folder mcp-server has its own license: mcp-server/LICENSE.
+
 Brand assets
 ------------
 Files under assets/icons and copies of those icons, including
